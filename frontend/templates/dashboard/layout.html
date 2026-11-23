@@ -185,6 +185,7 @@
             <script>document.getElementById('footer-year').textContent = new Date().getFullYear();</script>
          </div>
       </footer>
+      {% for overlay in plugin_overlays|default([]) %}{% include overlay %}{% endfor %}
       {% block scripts %}
       <!-- Bootstrap JS and dependencies -->
       <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>

@@ -10,6 +10,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from supabase import create_client
 
 from config import Config, supabase_extension, limiter, get_db, teardown_db
+from kernel import overlays as kernel_overlays
 from kernel.loader import (
     discover_plugins,
     register_plugins,
@@ -272,6 +273,10 @@ def create_app(db_name=None):
             "can_upload": role in ("admin", "curator"),
             "current_path": request.path if request else "",
         }
+
+    @app.context_processor
+    def inject_plugin_overlays():
+        return {"plugin_overlays": kernel_overlays.active()}
 
     @app.errorhandler(GenericExceptionHandler)
     def handle_generic_exception(e):
