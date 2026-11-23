@@ -17,7 +17,9 @@ def test_manifest():
     assert "guest" in PLUGIN.roles_required
 
 
-def test_discovered_by_the_loader():
+def test_discovered_by_the_loader(monkeypatch):
+    monkeypatch.delenv("FAIRDB_PLUGINS", raising=False)
+    monkeypatch.delenv("FAIRDB_PLUGINS_DISABLED", raising=False)
     names = [lp.manifest.name for lp in discover_plugins()]
     assert "pipeline_demo" in names
 
@@ -27,13 +29,19 @@ def test_sql_stays_inside_the_plugin_prefix():
         assert _violates_table_prefix(path.read_text(), "pipeline_demo_") is None, path
 
 
-def test_mode_defaults_to_local(monkeypatch):
+def test_mode_defaults_to_local(monkeypatch, caplog):
     monkeypatch.delenv("FAIRDB_DEMO_MODE", raising=False)
+    assert mode.demo_mode() == "local"
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "")
     assert mode.demo_mode() == "local"
     monkeypatch.setenv("FAIRDB_DEMO_MODE", "HOSTED")
     assert mode.demo_mode() == "hosted"
-    monkeypatch.setenv("FAIRDB_DEMO_MODE", "nonsense")
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", " local ")
     assert mode.demo_mode() == "local"
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "nonsense")
+    with caplog.at_level("WARNING"):
+        assert mode.demo_mode() == "hosted"
+    assert "nonsense" in caplog.text
 
 
 def test_guest_accounts_flag(monkeypatch):
