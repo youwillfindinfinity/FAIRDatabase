@@ -49,11 +49,9 @@ def _session_context():
     except (FileNotFoundError, PermissionError):
         session.pop("demo_session_id", None)
         return None
-    if row["ended_at"] is not None:
-        session.pop("demo_session_id", None)
-        return None
     story = load_stories().get(row["story_slug"])
-    if story is None:
+    if str(row["owner_id"]) != str(g.user) or row["ended_at"] is not None or story is None:
+        session.pop("demo_session_id", None)
         return None
     return row, story, recorder.completed_missions(g.db, session_id)
 
@@ -66,7 +64,7 @@ def _render_start(logged_in):
         logged_in=logged_in,
         mode=demo_mode(),
         guest_accounts=guest_accounts_enabled(),
-        active_session=session.get("demo_session_id") if logged_in else None,
+        active_session=session.get("demo_session_id") if logged_in and _session_context() else None,
         pillar_labels=PILLAR_LABELS,
         user_email=session.get("email", "") if logged_in else "",
     )
@@ -92,10 +90,14 @@ def start_session():
     slug = (request.form.get("story") or "").strip()
     if slug not in load_stories():
         abort(400, description="Unknown story")
-    session_id = recorder.start_session(g.db, g.user, slug, demo_mode())
-    audit.record("pipeline_demo_sessions", actor=g.user, action="create",
-                 after={"id": session_id, "story": slug})
-    g.db.commit()
+    try:
+        session_id = recorder.start_session(g.db, g.user, slug, demo_mode(), commit=False)
+        audit.record("pipeline_demo_sessions", actor=g.user, action="create",
+                     after={"id": session_id, "story": slug})
+        g.db.commit()
+    except Exception:
+        g.db.rollback()
+        raise
     session["demo_session_id"] = session_id
     return redirect(url_for("pipeline_demo_routes.board"))
 
@@ -105,10 +107,14 @@ def start_session():
 def end_session():
     session_id = session.pop("demo_session_id", None)
     if session_id is not None:
-        recorder.end_session(g.db, session_id, g.user)
-        audit.record("pipeline_demo_sessions", actor=g.user, action="update",
-                     after={"id": session_id, "ended": True})
-        g.db.commit()
+        try:
+            if recorder.end_session(g.db, session_id, g.user, commit=False):
+                audit.record("pipeline_demo_sessions", actor=g.user, action="update",
+                             after={"id": session_id, "ended": True})
+            g.db.commit()
+        except Exception:
+            g.db.rollback()
+            raise
     return redirect(url_for("pipeline_demo_routes.start"))
 
 

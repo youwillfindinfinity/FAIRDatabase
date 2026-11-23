@@ -6,6 +6,8 @@ uploads.
 """
 import logging
 
+from flask import current_app, has_app_context
+
 from kernel.env import get as env_get
 
 MODES = ("hosted", "local")
@@ -24,4 +26,7 @@ def demo_mode() -> str:
 
 
 def guest_accounts_enabled() -> bool:
+    """The core's ``GUEST_ACCOUNTS`` config is the single source of truth inside an app."""
+    if has_app_context():
+        return bool(current_app.config.get("GUEST_ACCOUNTS"))
     return (env_get("FAIRDB_GUEST_ACCOUNTS") or "false").strip().lower() in ("1", "true", "yes")

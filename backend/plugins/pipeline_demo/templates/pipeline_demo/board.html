@@ -5,7 +5,8 @@
 <style>
   .pd-board { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
   .pd-act { border:1px solid #9aa3ad; border-radius:8px; background:#f6f8fa; padding:8px; }
-  .pd-act.locked { opacity:.55; }
+  .pd-act.locked { color:#4a4a4a; border-color:#9aa3ad; background:#eceff2; }
+  .pd-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
   .pd-act h3 { font-size:.95rem; margin:4px 0; }
   .pd-m { background:#fff; border-radius:6px; padding:6px 8px; margin:6px 0; font-size:.85rem;
           border:2px solid var(--pd-c); }
@@ -25,7 +26,7 @@
   </p>
   <p>
     Show:
-    <a href="{{ url_for('pipeline_demo_routes.board') }}" class="pd-chip" style="--pd-c:#111">All</a>
+    <a href="{{ url_for('pipeline_demo_routes.board') }}" class="pd-chip" style="--pd-c:#111"{% if not pillar %} aria-current="true"{% endif %}>All</a>
     {% for p in pillars %}
       <a href="{{ url_for('pipeline_demo_routes.board', pillar=p) }}"
          class="pd-chip pd-p-{{ p }}"{% if pillar == p %} aria-current="true"{% endif %}>{{ pillar_labels[p] }}</a>
@@ -33,7 +34,7 @@
   </p>
 
   {% if current %}
-    <div class="pd-brief" aria-live="polite">
+    <div class="pd-brief">
       <span class="pd-chip pd-p-{{ current.pillar }}">{{ pillar_labels[current.pillar] }}</span>
       <strong class="ms-2">Briefing: {{ current.title }}</strong>
       <p class="mb-0 mt-1">{{ current.briefing }}</p>
@@ -45,12 +46,12 @@
   <div class="pd-board">
     {% for a in acts %}
       <section class="pd-act pd-p-{{ a.act.pillar }}{% if not a.unlocked %} locked{% endif %}">
-        <h3>{% if not a.unlocked %}🔒 {% endif %}{{ a.act.title }}</h3>
+        <h3>{% if not a.unlocked %}🔒<span class="pd-sr">(locked)</span> {% endif %}{{ a.act.title }}</h3>
         <span class="pd-chip pd-p-{{ a.act.pillar }}">{{ pillar_labels[a.act.pillar] }}</span>
         {% for item in a.missions %}
           <div class="pd-m pd-p-{{ a.act.pillar }} {{ item.m.kind }} {{ item.status }}">
             <span class="pd-tag">{{ item.m.kind }}{% if item.status == "current" %} · now{% endif %}</span><br>
-            {{ item.m.title }}{% if item.status == "done" %} ✓{% endif %}
+            {{ item.m.title }}{% if item.status == "done" %} ✓<span class="pd-sr">(done)</span>{% endif %}
           </div>
         {% endfor %}
       </section>

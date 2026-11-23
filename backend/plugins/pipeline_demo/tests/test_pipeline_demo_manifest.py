@@ -45,7 +45,15 @@ def test_mode_defaults_to_local(monkeypatch, caplog):
 
 
 def test_guest_accounts_flag(monkeypatch):
+    from flask import Flask
+
     monkeypatch.delenv("FAIRDB_GUEST_ACCOUNTS", raising=False)
     assert mode.guest_accounts_enabled() is False
     monkeypatch.setenv("FAIRDB_GUEST_ACCOUNTS", "true")
     assert mode.guest_accounts_enabled() is True
+    flask_app = Flask(__name__)
+    with flask_app.app_context():  # inside an app the core config decides
+        flask_app.config["GUEST_ACCOUNTS"] = False
+        assert mode.guest_accounts_enabled() is False
+        flask_app.config["GUEST_ACCOUNTS"] = True
+        assert mode.guest_accounts_enabled() is True

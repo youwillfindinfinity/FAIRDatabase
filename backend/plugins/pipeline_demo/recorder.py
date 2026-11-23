@@ -65,8 +65,11 @@ def _json_safe(value, limit=_MAX_TEXT):
     return _json_safe(str(value), limit)
 
 
-def start_session(db, owner_id, story_slug, mode) -> int:
-    """End the owner's open session, if any, and start a new one."""
+def start_session(db, owner_id, story_slug, mode, commit=True) -> int:
+    """End the owner's open session, if any, and start a new one.
+
+    With ``commit=False`` the transaction stays open for the caller.
+    """
     if mode not in _MODES:
         raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
     try:
@@ -83,21 +86,26 @@ def start_session(db, owner_id, story_slug, mode) -> int:
                 (owner_id, story_slug, mode),
             )
             session_id = cur.fetchone()[0]
-        db.commit()
+        if commit:
+            db.commit()
     except Exception:
         _safe_rollback(db)
         raise
     return session_id
 
 
-def end_session(db, session_id, owner_id) -> None:
+def end_session(db, session_id, owner_id, commit=True) -> bool:
+    """End an open session of the owner; True when a row was ended."""
     with db.cursor() as cur:
         cur.execute(
             "UPDATE _fd.pipeline_demo_sessions SET ended_at = now() "
             "WHERE id = %s AND owner_id = %s AND ended_at IS NULL",
             (session_id, owner_id),
         )
-    db.commit()
+        ended = cur.rowcount > 0
+    if commit:
+        db.commit()
+    return ended
 
 
 def load_session(db, session_id) -> dict:
@@ -110,7 +118,10 @@ def load_session(db, session_id) -> dict:
             "FROM _fd.pipeline_demo_sessions WHERE id = %s",
             (session_id,),
         )
-        return dict(cur.fetchone())
+        row = cur.fetchone()
+    if row is None:
+        raise FileNotFoundError(f"demo session {session_id} not found")
+    return dict(row)
 
 
 def completed_missions(db, session_id) -> set:
@@ -163,7 +174,7 @@ def record_events(db, session_id, owner_id, events) -> list:
     with db.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT story_slug, mode FROM _fd.pipeline_demo_sessions "
-            "WHERE id = %s AND owner_id = %s",
+            "WHERE id = %s AND owner_id = %s AND ended_at IS NULL",
             (session_id, owner_id),
         )
         row = cur.fetchone()

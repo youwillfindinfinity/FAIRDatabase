@@ -177,3 +177,19 @@ def test_start_session_rejects_bad_mode_before_touching_the_db():
 
 def test_warn_if_off_catalogue_never_raises():
     recorder.warn_if_off_catalogue(TraceEvent("intake.dataset_loaded", "x", None))
+
+
+def test_load_session_raises_when_the_row_vanishes(monkeypatch):
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, *a): pass
+        def fetchone(self): return None
+
+    class Db:
+        def cursor(self, **kw): return Cur()
+
+    monkeypatch.setattr(recorder, "assert_owns", lambda *a, **k: None)
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        recorder.load_session(Db(), 5)
