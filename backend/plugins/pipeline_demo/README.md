@@ -81,8 +81,14 @@ technical field that can hold data values in `data_fields`.
 ## RBAC
 
 Every signed-in role, including `guest`, can take the demo. Users only see their own demo sessions
-(no route takes a session id). Guests can use the demo pages; platform pages are opened to guests
-one by one in later phases, so in this version a guest cannot upload or change data.
+(no route takes a session id).
+
+Guests are signed-in users without admin or curator rights: they can open pages that only require
+a login (as a visualizer can), but cannot use routes limited to admins or curators, such as
+uploading data or creating federated-learning tasks. `roles_required` in plugin.py documents the
+audience; each route enforces its own roles. Before a public deployment, check which login-only
+routes your installed plugins expose to guests (for example, PBK study runs on versions before
+PR #28).
 
 ## GDPR notes
 
@@ -104,8 +110,8 @@ Read through `kernel.env.get` and the app config. None of them is a core secret.
 | `FAIRDB_GUEST_MAX_ACTIVE` | `200` | most guest accounts that may exist at once |
 
 - A malformed `FAIRDB_GUEST_TTL_HOURS` or `FAIRDB_GUEST_MAX_ACTIVE` falls back to its default.
-- When `FAIRDB_GUEST_MAX_ACTIVE` active guests exist, or the database is unavailable,
-  `/auth/guest` answers 503 "The demo is full or unavailable right now".
+- When `FAIRDB_GUEST_MAX_ACTIVE` active guests exist, the database is unavailable, or the guest
+  account cannot be created, `/auth/guest` answers 503 "The demo is full or unavailable right now".
 - Switch the plugin off with `FAIRDB_PLUGINS_DISABLED=pipeline_demo`.
 
 ## Hosted deployment notes
