@@ -56,3 +56,66 @@ def test_events_complete_only_open_matching_missions():
     done = {"load", "map", "units"}
     assert newly_completed(STORY, done, "ev.score", {"score": 70}, "local") == []
     assert newly_completed(STORY, done, "ev.score", {"score": 90}, "local") == ["score"]
+
+
+def _two_acts(first_acts_missions):
+    return Story("s", "S", "p", "d", (
+        Act("a1", "Act 1", "intake", first_acts_missions),
+        Act("a2", "Act 2", "fair", (m("next"),)),
+    ))
+
+
+def test_unknown_mode_behaves_like_hosted():
+    for mode in ("Hosted", "prod", None):
+        assert board_state(STORY, set(), mode).missions_total == 4
+        assert newly_completed(STORY, set(), "ev.peek", {}, mode) == []
+
+
+def test_hosted_current_mission_skips_a_local_only_main():
+    story = _two_acts((m("lo", local_only=True), m("hi")))
+    assert board_state(story, set(), "local").current_mission == "lo"
+    assert board_state(story, set(), "hosted").current_mission == "hi"
+
+
+def test_only_side_missions_left_means_no_current_mission():
+    story = _two_acts((m("load"), m("extra", "side")))
+    st = board_state(story, {"load", "next"}, "local")
+    assert st.current_mission is None
+    assert st.unlocked_acts == ("a1", "a2") and st.badges == 0
+
+
+def test_stale_slugs_are_ignored():
+    st = board_state(STORY, {"ghost"}, "local")
+    assert st.missions_done == 0 and st.unlocked_acts == ("a1",)
+    assert "ghost" not in st.completed
+    assert board_state(STORY, {"ghost", "load"}, "local").missions_done == 1
+
+
+def test_completion_in_a_locked_act_still_counts_but_does_not_unlock():
+    st = board_state(STORY, {"score"}, "local")
+    assert st.unlocked_acts == ("a1",) and st.current_mission == "load"
+    assert st.missions_done == 1
+
+
+def test_one_event_does_not_cascade_into_the_next_act():
+    story = Story("s", "S", "p", "d", (
+        Act("a1", "A1", "intake", (m("one", event="ev.x"),)),
+        Act("a2", "A2", "fair", (m("two", event="ev.x"),)),
+    ))
+    assert newly_completed(story, set(), "ev.x", {}, "local") == ["one"]
+
+
+def test_one_event_can_complete_several_missions_in_story_order():
+    story = _two_acts((m("main1", event="ev.x"), m("side1", "side", event="ev.x")))
+    assert newly_completed(story, set(), "ev.x", {}, "local") == ["main1", "side1"]
+
+
+def test_newly_completed_accepts_an_iterator():
+    assert newly_completed(STORY, iter(["load"]), "ev.load", {}, "local") == []
+    assert newly_completed(STORY, iter(["load"]), "ev.map", {}, "local") == ["map"]
+
+
+def test_minutes_left_is_rounded():
+    story = Story("s", "S", "p", "d", (
+        Act("a1", "A1", "intake", (m("x", minutes=0.1), m("y", minutes=0.2))),))
+    assert board_state(story, set(), "local").minutes_left_main == 0.3

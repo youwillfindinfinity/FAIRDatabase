@@ -86,6 +86,8 @@ def test_valid_story_loads(tmp_path):
         (VALID.replace("gte: 80", "approx: 80"), "operator"),
         (VALID.replace("kind: main\n        minutes: 2", "kind: side\n        minutes: 2"),
          "no main mission"),
+        (VALID.replace("briefing: Score it.", "briefing: Score it.\n        local_only: true"),
+         "no main mission available on the hosted demo"),
         ("slug: x\n", "missing"),
     ],
 )

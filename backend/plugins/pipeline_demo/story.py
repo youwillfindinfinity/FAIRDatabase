@@ -274,6 +274,11 @@ def load_story(path) -> Story:
             missions.append(mission)
         if not any(m.kind == "main" for m in missions):
             raise StoryError(f"{aw}: has no main mission")
+        if not any(m.kind == "main" and not m.local_only for m in missions):
+            raise StoryError(
+                f"{aw}: has no main mission available on the hosted demo "
+                "(all its main missions are local_only)"
+            )
         acts.append(Act(slug, _string(a, "title", aw), pillar, tuple(missions)))
     return Story(
         slug=_string(raw, "slug", where),

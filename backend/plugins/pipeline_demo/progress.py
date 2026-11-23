@@ -20,7 +20,7 @@ class BoardState:
 
 
 def _eligible(mission, mode):
-    return not (mission.local_only and mode == "hosted")
+    return not mission.local_only or mode == "local"
 
 
 def _unlocked(story: Story, completed, mode):
@@ -34,7 +34,8 @@ def _unlocked(story: Story, completed, mode):
 
 
 def board_state(story: Story, completed, mode) -> BoardState:
-    completed = frozenset(completed)
+    known = {m.slug for m in story.missions()}
+    completed = frozenset(completed) & known
     unlocked = _unlocked(story, completed, mode)
     eligible = [m for m in story.missions() if _eligible(m, mode)]
     current = None
@@ -45,7 +46,7 @@ def board_state(story: Story, completed, mode) -> BoardState:
             if m.kind == "main" and _eligible(m, mode) and m.slug not in completed:
                 current = m.slug
                 break
-        if current:
+        if current is not None:
             break
     return BoardState(
         completed=completed,
@@ -54,14 +55,15 @@ def board_state(story: Story, completed, mode) -> BoardState:
         missions_done=sum(m.slug in completed for m in eligible),
         missions_total=len(eligible),
         badges=sum(m.kind == "side" and m.slug in completed for m in eligible),
-        minutes_left_main=sum(m.minutes for m in eligible
-                              if m.kind == "main" and m.slug not in completed),
+        minutes_left_main=round(sum(m.minutes for m in eligible
+                                    if m.kind == "main" and m.slug not in completed), 1),
     )
 
 
 def newly_completed(story: Story, completed, event, technical, mode) -> list:
     """Missions this event completes: open act, eligible, not yet done, conditions met."""
-    unlocked = _unlocked(story, frozenset(completed), mode)
+    completed = frozenset(completed)
+    unlocked = _unlocked(story, completed, mode)
     return [
         m.slug
         for act in story.acts if act.slug in unlocked
