@@ -59,6 +59,17 @@ def _is_number(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def _is_finite(x) -> bool:
+    try:
+        return _is_number(x) and math.isfinite(x)
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _is_scalar(x) -> bool:
+    return x is None or isinstance(x, (str, int, float, bool))
+
+
 @dataclass(frozen=True)
 class Condition:
     field: str
@@ -163,7 +174,7 @@ def _flag(d, key, where):
 
 def _minutes(d, where):
     v = d.get("minutes", 1)
-    if not _is_number(v) or not math.isfinite(v) or v <= 0:
+    if not _is_finite(v) or v <= 0:
         raise StoryError(f"{where}: 'minutes' must be a positive finite number, not {v!r}")
     return float(v)
 
@@ -172,14 +183,16 @@ def _check_value(op, value, fld, where):
     if op == "in":
         if not isinstance(value, list):
             raise StoryError(f"{where}: operator 'in' needs a list on {fld!r}")
+        if not all(_is_scalar(x) for x in value):
+            raise StoryError(f"{where}: 'in' elements must be single values on {fld!r}")
         return tuple(value)
     if op in _ORDERING:
-        if not _is_number(value):
-            raise StoryError(f"{where}: operator {op!r} needs a number on {fld!r}, not {value!r}")
+        if not _is_finite(value):
+            raise StoryError(f"{where}: operator {op!r} needs a finite number on {fld!r}, not {value!r}")
     elif op == "truthy":
         if not isinstance(value, bool):
             raise StoryError(f"{where}: operator 'truthy' needs true or false on {fld!r}")
-    elif value is not None and not isinstance(value, (str, int, float, bool)):
+    elif not _is_scalar(value):
         raise StoryError(f"{where}: operator {op!r} needs a single value on {fld!r}")
     return value
 

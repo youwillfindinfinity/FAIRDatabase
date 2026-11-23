@@ -54,6 +54,13 @@ VALID = textwrap.dedent("""
 """)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    reload_stories()
+    yield
+    reload_stories()
+
+
 def write(tmp_path, text, name="s.yaml"):
     p = tmp_path / name
     p.write_text(text)
@@ -156,8 +163,15 @@ TYPE_CASES = [
     (mutated(_set(lambda d: _mission(d), "minutes", "soon")), "'minutes' must be a positive finite number"),
     (mutated(_set(lambda d: _mission(d), "minutes", True)), "'minutes' must be a positive finite number"),
     (mutated(_set(_where, "score", {"in": 5})), "'in' needs a list"),
-    (mutated(_set(_where, "score", {"gte": "high"})), "'gte' needs a number"),
-    (mutated(_set(_where, "score", {"lt": True})), "'lt' needs a number"),
+    (mutated(_set(_where, "score", {"gte": "high"})), "'gte' needs a finite number"),
+    (mutated(_set(_where, "score", {"lt": True})), "'lt' needs a finite number"),
+    (mutated(_set(_where, "score", {"in": [[1], [2]]})), "'in' elements must be single values"),
+    (mutated(_set(_where, "score", {"in": [{"a": 1}]})), "'in' elements must be single values"),
+    (mutated(_set(_where, "score", {"gte": float("nan")})), "'gte' needs a finite number"),
+    (mutated(_set(_where, "score", {"lt": float("inf")})), "'lt' needs a finite number"),
+    (mutated(_set(_where, "score", {"gt": float("-inf")})), "'gt' needs a finite number"),
+    (mutated(_set(_where, "score", {"lte": 10**400})), "'lte' needs a finite number"),
+    (mutated(_set(lambda d: _mission(d), "minutes", 10**400)), "'minutes' must be a positive finite number"),
     (mutated(_set(_where, "score", {"truthy": "yes"})), "'truthy' needs true or false"),
     (mutated(_set(_where, "score", {"eq": [1]})), "'eq' needs a single value"),
     (mutated(_set(_where, "score", {"ne": {"a": 1}})), "'ne' needs a single value"),
@@ -197,6 +211,11 @@ def test_unreadable_files(tmp_path):
 def test_story_is_hashable(tmp_path):
     story = load_story(write(tmp_path, VALID))
     assert isinstance(hash(story), int)
+
+
+def test_story_with_mixed_in_list_is_hashable(tmp_path):
+    text = mutated(_set(_where, "score", {"in": ["a", 1, None]}))
+    assert isinstance(hash(load_story(write(tmp_path, text))), int)
 
 
 @pytest.mark.parametrize(
