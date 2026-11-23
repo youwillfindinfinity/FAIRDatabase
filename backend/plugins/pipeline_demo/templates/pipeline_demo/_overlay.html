@@ -26,6 +26,7 @@
               opacity:0; pointer-events:none; transition:opacity .2s ease; }
   #pd-toast.show { opacity:1; }
   body.pd-active { padding-bottom:64px; }
+  @media (max-width: 600px) { #pd-overlay { left: 0 !important; } }
   @media (prefers-reduced-motion: reduce) { #pd-drawer, #pd-toast { transition:none; } }
 </style>
 
@@ -52,7 +53,7 @@
 
 <script>
 (function () {
-  var STATE_MS = 10000, EVENTS_MS = 3000, MAX_MS = 60000, MAX_ITEMS = 200;
+  var STATE_MS = 10000, EVENTS_MS = 3000, MAX_MS = 60000, IDLE_MS = 60000, MAX_ITEMS = 200;
   function el(id) { return document.getElementById(id); }
   var overlay = el("pd-overlay"), drawer = el("pd-drawer"), drawerBtn = el("pd-drawer-btn");
   var closeBtn = el("pd-drawer-close"), toastEl = el("pd-toast"), list = el("pd-events");
@@ -68,6 +69,7 @@
     var sb = document.getElementById("sidebar");
     overlay.style.left = (sb && sb.offsetWidth ? sb.offsetWidth : 0) + "px";
     document.body.style.paddingBottom = stopped ? "0px" : overlay.offsetHeight + "px";
+    toastEl.style.bottom = (overlay.offsetHeight + 8) + "px";
   }
 
   function readSeen(key) {
@@ -99,8 +101,9 @@
     var fresh = now.filter(function (slug) { return seen.indexOf(slug) === -1; });
     if (!fresh.length) return;
     writeSeen(key, now);
-    toast("Mission complete ✓: " +
-      (titles[fresh[0]] || (fresh.length === 1 ? "1 mission" : fresh.length + " missions")));
+    var label = fresh.length === 1 ? "1 mission completed" : fresh.length + " missions completed";
+    if (fresh.length === 1 && titles[fresh[0]]) label += ": " + titles[fresh[0]];
+    toast(label);
   }
 
   function getJson(url) {
@@ -115,7 +118,8 @@
 
   function scheduleState() {
     clearTimeout(stateTimer);
-    if (!stopped && !document.hidden) stateTimer = setTimeout(refreshState, stateDelay);
+    // After the demo is switched off, keep checking slowly so a new session elsewhere brings the bar back.
+    if (!document.hidden) stateTimer = setTimeout(refreshState, stopped ? IDLE_MS : stateDelay);
   }
   function scheduleEvents() {
     clearTimeout(eventsTimer);
@@ -174,7 +178,8 @@
       .then(applyState)
       .catch(function (e) {
         stateDelay = Math.min(stateDelay * 2, MAX_MS);
-        if (e && e.kind === "format" && ++badReplies >= 2) { deactivate(); return; }
+        if (e && e.kind === "format") { if (++badReplies >= 2) { deactivate(); return; } }
+        else badReplies = 0;
         if (!loaded) text("pd-title", "The demo can't be reached right now.");
       })
       .then(function () { stateBusy = false; scheduleState(); });

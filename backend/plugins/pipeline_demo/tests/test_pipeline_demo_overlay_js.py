@@ -62,6 +62,10 @@ function makeEnv() {
     const q = queues[url.includes("latest=") ? "latest" : url.includes("after=") ? "after" : "state"];
     if (!q.length) return Promise.reject(new Error("offline"));
     const body = q.length > 1 ? q.shift() : q[0];  // the last response repeats
+    if (body && body.__resp) {
+      const r = body.__resp;
+      return Promise.resolve({ ok: r.ok, headers: { get: () => r.type }, json: () => Promise.reject(new Error("not json")) });
+    }
     return Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: () => Promise.resolve(body) });
   };
   const env = { els, document, docListeners, queues, calls, sessionStorage, fetchF, setTimeoutF, clearTimeoutF,
@@ -120,6 +124,55 @@ const ev = id => ({ id, event: "e", pillar: "intake", plain: "p" + id, technical
   await e.step(200000);
   out.d = { display: e.els["pd-overlay"].style.display, padding: e.document.body.style.paddingBottom,
             extraFetches: e.calls.length - before, active: e.document.body.classes.has("pd-active") };
+  // a non-OK reply, then an html reply: back-off without rendering or throwing
+  e = makeEnv();
+  e.queues.state.push({ __resp: { ok: false, type: "text/html" } }, { __resp: { ok: true, type: "text/html" } },
+                      state(["a"], "b"));
+  await e.start();
+  const c1 = e.calls.length;
+  await e.step(10000);
+  const c2 = e.calls.length;              // delay doubled to 20 s: nothing yet
+  await e.step(10000);
+  const c3 = e.calls.length;              // second call (html)
+  out.e = { calls: [c1, c2, c3], progress: e.els["pd-progress"].writes.length,
+            display: e.els["pd-overlay"].style.display };
+
+  // only consecutive non-JSON replies count: format, http error, format -> still active
+  e = makeEnv();
+  const fmt = { __resp: { ok: true, type: "text/html" } }, http = { __resp: { ok: false, type: "text/html" } };
+  e.queues.state.push(fmt, http, fmt, state(["a"], "b"));
+  await e.start(); await e.step(20000); await e.step(40000);
+  const afterThird = e.els["pd-overlay"].style.display;
+  await e.step(60000);
+  out.h = { afterThird, calls: e.calls.length, progress: e.els["pd-progress"].textContent };
+
+  // hidden tab: no fetches; visible again: one refresh
+  e = makeEnv();
+  e.queues.state.push(state(["a"], "b"));
+  await e.start();
+  e.document.hidden = true; e.docListeners.visibilitychange();
+  const h0 = e.calls.length;
+  await e.step(200000);
+  const h1 = e.calls.length;
+  e.document.hidden = false; e.docListeners.visibilitychange(); await flush();
+  out.f = { hiddenFetches: h1 - h0, visibleFetches: e.calls.length - h1 };
+
+  // after active:false, one slow state check every 60 s; a new session brings the bar back
+  e = makeEnv();
+  e.queues.state.push(state(["a"], "b"), { active: false }, state(["a"], "b"));
+  await e.start(); await e.step(10000);
+  const g0 = e.calls.length;
+  await e.step(59000);
+  const g1 = e.calls.length;
+  await e.step(1000);
+  out.g = { early: g1 - g0, atSixty: e.calls.length - g0, display: e.els["pd-overlay"].style.display,
+            active: e.document.body.classes.has("pd-active") };
+
+  // toast sits just above the bar
+  e = makeEnv();
+  e.queues.state.push(state([], "a"));
+  await e.start();
+  out.i = { bottom: e.els["pd-toast"].style.bottom };
   console.log(JSON.stringify(out));
 })();
 """
@@ -157,7 +210,7 @@ def test_first_state_does_not_toast(results):
 
 def test_a_new_completed_mission_toasts_once(results):
     assert len(results["b"]["toasts"]) == 1
-    assert results["b"]["toasts"][0].startswith("Mission complete")
+    assert results["b"]["toasts"] == ["1 mission completed: Title b"]
     assert json.loads(results["b"]["seen"]) == ["a", "b"]
 
 
@@ -168,7 +221,33 @@ def test_repeated_events_render_once(results):
     assert results["c"]["inert"] is False and results["c"]["focused"] is True
 
 
-def test_inactive_state_hides_the_bar_and_stops_polling(results):
+def test_inactive_state_hides_the_bar_and_only_polls_slowly(results):
     d = results["d"]
     assert d["display"] == "none" and d["padding"] == "0px"
-    assert d["extraFetches"] == 0 and d["active"] is False
+    assert d["extraFetches"] == 3 and d["active"] is False  # one slow check a minute
+
+
+def test_bad_replies_back_off_without_rendering(results):
+    e = results["e"]
+    assert e["calls"] == [1, 1, 2]
+    assert e["progress"] == 0 and e.get("display") != "none"
+
+
+def test_only_consecutive_non_json_replies_deactivate(results):
+    h = results["h"]
+    assert h.get("afterThird") != "none"
+    assert h["calls"] == 4 and h["progress"].startswith("1/")
+
+
+def test_hidden_tab_does_not_poll_and_refreshes_when_visible(results):
+    assert results["f"] == {"hiddenFetches": 0, "visibleFetches": 1}
+
+
+def test_inactive_demo_is_rechecked_every_minute_and_comes_back(results):
+    g = results["g"]
+    assert g["early"] == 0 and g["atSixty"] == 1
+    assert g["display"] == "" and g["active"] is True
+
+
+def test_toast_sits_just_above_the_bar(results):
+    assert results["i"].get("bottom") == "48px"  # bar height 40 + 8
