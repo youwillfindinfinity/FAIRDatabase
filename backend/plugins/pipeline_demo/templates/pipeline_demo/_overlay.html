@@ -1,0 +1,120 @@
+{# Briefing bar + "behind the scenes" drawer, shown on every layout page during a demo session. #}
+{% include "pipeline_demo/_pillars.html" %}
+<style>
+  #pd-overlay { position:fixed; left:0; right:0; bottom:0; z-index:1040; background:#fff; color:#111;
+                border-top:3px solid var(--pd-c, #1E5B5E); box-shadow:0 -2px 8px rgba(0,0,0,.15);
+                padding:8px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:.9rem; }
+  #pd-overlay .pd-brief-text { flex:1 1 320px; min-width:0; }
+  #pd-overlay button, #pd-overlay a.pd-btn { border:1px solid #1E5B5E; background:#fff; color:#1E5B5E;
+                border-radius:6px; padding:3px 10px; text-decoration:none; }
+  #pd-drawer { position:fixed; top:0; right:0; bottom:0; width:min(440px, 100vw); z-index:1050;
+               background:#0d1117; color:#e6edf3; padding:14px; overflow-y:auto; transform:translateX(100%);
+               transition:transform .2s ease; font-size:.85rem; }
+  #pd-drawer.open { transform:none; }
+  #pd-drawer h2 { font-size:1rem; color:#ffd33d; }
+  #pd-drawer .pd-ev { border-bottom:1px solid #30363d; padding:8px 0; }
+  #pd-drawer .pd-ev p { margin:0 0 4px; color:#fff; }
+  #pd-drawer details summary { cursor:pointer; color:#9be9a8; }
+  #pd-drawer pre { white-space:pre-wrap; color:#9be9a8; background:#161b22; padding:6px; border-radius:4px; }
+  #pd-toast { position:fixed; bottom:70px; left:50%; transform:translateX(-50%); z-index:1060;
+              background:#1a7f37; color:#fff; padding:8px 16px; border-radius:8px; display:none; }
+  body { padding-bottom:64px; }
+</style>
+
+<div id="pd-overlay" class="pd" role="region" aria-label="Demo briefing">
+  <span id="pd-pillar" class="pd-chip">Demo</span>
+  <div class="pd-brief-text">
+    <strong id="pd-title">Loading your mission…</strong>
+    <span id="pd-briefing"></span>
+    <span id="pd-hint" style="display:block;color:#444"></span>
+  </div>
+  <span id="pd-progress"></span>
+  <button type="button" id="pd-hint-btn">Hint</button>
+  <a class="pd-btn" href="/demo/board">Board</a>
+  <button type="button" id="pd-drawer-btn" aria-expanded="false" aria-controls="pd-drawer">Behind the scenes</button>
+</div>
+
+<aside id="pd-drawer" aria-label="Behind the scenes">
+  <button type="button" id="pd-drawer-close" style="float:right">Close</button>
+  <h2>Behind the scenes</h2>
+  <p style="color:#c9d1d9">What the platform just did, newest first.</p>
+  <div id="pd-events"></div>
+</aside>
+<div id="pd-toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  var overlay = document.getElementById("pd-overlay");
+  var drawer = document.getElementById("pd-drawer");
+  var drawerBtn = document.getElementById("pd-drawer-btn");
+  var hints = [], hintIndex = 0, lastEventId = 0, completed = null;
+
+  function text(id, value) { document.getElementById(id).textContent = value || ""; }
+
+  function toast(message) {
+    var t = document.getElementById("pd-toast");
+    t.textContent = message; t.style.display = "block";
+    setTimeout(function () { t.style.display = "none"; }, 4000);
+  }
+
+  function refreshState() {
+    fetch("/demo/api/state", { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (s) {
+        if (!s.active) { overlay.style.display = "none"; return; }
+        if (completed !== null) {
+          s.completed.forEach(function (slug) {
+            if (completed.indexOf(slug) === -1) toast("Mission complete ✓");
+          });
+        }
+        completed = s.completed;
+        text("pd-progress", s.missions_done + "/" + s.missions_total + " missions · " + s.badges + " badges");
+        if (!s.current) { text("pd-title", "Main story complete"); text("pd-briefing", ""); return; }
+        var chip = document.getElementById("pd-pillar");
+        chip.className = "pd-chip pd-p-" + s.current.pillar;
+        chip.textContent = s.current.pillar_label;
+        overlay.style.setProperty("--pd-c", "var(--pd-" + s.current.pillar + ")");
+        text("pd-title", s.current.act + " · " + s.current.title + ": ");
+        text("pd-briefing", s.current.briefing);
+        if (hints.join() !== s.current.hints.join()) { hints = s.current.hints; hintIndex = 0; text("pd-hint", ""); }
+      })
+      .catch(function () {});
+  }
+
+  function refreshEvents() {
+    fetch("/demo/api/events?after=" + lastEventId, { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var list = document.getElementById("pd-events");
+        data.events.forEach(function (ev) {
+          lastEventId = Math.max(lastEventId, ev.id);
+          var item = document.createElement("div"); item.className = "pd-ev";
+          var p = document.createElement("p"); p.textContent = ev.plain; item.appendChild(p);
+          var d = document.createElement("details");
+          var s = document.createElement("summary"); s.textContent = ev.event; d.appendChild(s);
+          var pre = document.createElement("pre"); pre.textContent = JSON.stringify(ev.technical, null, 2);
+          d.appendChild(pre); item.appendChild(d);
+          list.insertBefore(item, list.firstChild);
+        });
+      })
+      .catch(function () {});
+  }
+
+  document.getElementById("pd-hint-btn").addEventListener("click", function () {
+    if (!hints.length) { text("pd-hint", "No hints for this mission."); return; }
+    text("pd-hint", "Hint: " + hints[Math.min(hintIndex, hints.length - 1)]);
+    hintIndex += 1;
+  });
+  function setDrawer(open) {
+    drawer.classList.toggle("open", open);
+    drawerBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) refreshEvents();
+  }
+  drawerBtn.addEventListener("click", function () { setDrawer(!drawer.classList.contains("open")); });
+  document.getElementById("pd-drawer-close").addEventListener("click", function () { setDrawer(false); });
+
+  refreshState();
+  setInterval(refreshState, 5000);
+  setInterval(function () { if (drawer.classList.contains("open")) refreshEvents(); }, 3000);
+})();
+</script>
