@@ -13,7 +13,7 @@ import logging
 _log = logging.getLogger(__name__)
 
 
-ALLOWED_ROLES = ("admin", "curator", "accessor", "visualizer")
+ALLOWED_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 
 
 def list_supabase_users(client=None, page_size=200, max_pages=50):

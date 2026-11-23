@@ -6,6 +6,7 @@ import logging
 from flask import (
     Blueprint,
     abort,
+    flash,
     g,
     jsonify,
     redirect,
@@ -108,6 +109,12 @@ def start_session():
     if slug not in load_stories():
         abort(400, description="Unknown story")
     mode = "hosted" if guests.is_guest_account() else demo_mode()
+    if g.role == "visualizer":
+        if guests.promote_to_tester(g.user):
+            g.role = "tester"
+        else:
+            flash("Your account could not be given tester rights on this database, "
+                  "so some demo steps may not be available. An admin can help.", "warning")
     try:
         session_id = recorder.start_session(g.db, g.user, slug, mode, commit=False)
         audit.record("pipeline_demo_sessions", actor=g.user, action="create",

@@ -16,6 +16,11 @@
   .pd-tag { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:#444; }
   .pd-brief { border:1px solid #9aa3ad; border-radius:8px; background:#fffdf0; padding:10px 12px; margin:12px 0; }
 </style>
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div role="alert" style="border:1px solid {% if category == 'warning' %}#8a6d00{% else %}#9aa3ad{% endif %};background:{% if category == 'warning' %}#fff3cd{% else %}#eceff2{% endif %};color:#222;border-radius:8px;padding:10px 12px;margin:12px 0">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
 <div class="pd">
   <h1 style="font-size:1.4rem">{{ story.title }}</h1>
   <p>{{ story.premise }}</p>
