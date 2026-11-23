@@ -1,0 +1,241 @@
+slug: pfas
+title: Three Rivers PFAS Consortium
+dataset: pfas_consortium
+premise: >
+  Three hospitals want to know whether PFAS levels in mothers are linked to
+  their babies' gut health. Each hospital keeps its own patients, and no patient
+  record may leave the building. Your job: take the consortium from messy
+  spreadsheets to a shared model, without moving a single record.
+  All hospitals, people and data in this story are fictional.
+
+acts:
+  - slug: intake
+    title: The spreadsheets arrive
+    pillar: intake
+    missions:
+      - slug: load-data
+        title: Load the consortium data
+        kind: main
+        minutes: 1
+        briefing: >
+          The three hospitals have sent their spreadsheets. Load them into
+          FAIRDatabase so you can see what you are working with.
+        hints:
+          - Use the briefing bar's link to the upload step.
+          - Pick the ready-made PFAS dataset; it loads all three hospitals at once.
+        complete_when:
+          event: intake.dataset_loaded
+          where: {rows: {gte: 1}}
+      - slug: find-identifiers
+        title: See which columns can identify people
+        kind: main
+        minutes: 1
+        briefing: >
+          Before anything else: which of these columns could point to a real
+          mother or child? The platform has flagged them. Check its suggestions.
+        hints:
+          - Names and patient numbers identify someone on their own.
+          - A birth date plus a postcode can identify someone too, in combination.
+        complete_when: {event: intake.identifiers_reviewed}
+      - slug: hashed-ids
+        title: Look at the hashed patient IDs
+        kind: side
+        minutes: 0.5
+        briefing: >
+          Patient numbers never enter the database as they are. Open "behind the
+          scenes" and see what was stored instead.
+        hints:
+          - The drawer shows one ID before and after hashing.
+        complete_when: {event: intake.pseudonyms_viewed}
+
+  - slug: standardisation
+    title: Speaking the same language
+    pillar: standardisation
+    missions:
+      - slug: map-terms
+        title: Map columns to standard terms
+        kind: main
+        minutes: 2
+        briefing: >
+          St. Elara calls it "pfoa (ng/ml)", Ridgeway calls it "PFOA_serum".
+          Map each column to one standard term, so the hospitals' data can be
+          compared at all.
+        hints:
+          - Accept the suggestions that look right; search the ontology for the rest.
+          - PFOA is a chemical (ChEBI) measured in blood serum (UBERON).
+        complete_when:
+          event: standardise.mapping_saved
+          where: {mapped_columns: {gte: 1}}
+      - slug: harmonise-units
+        title: Fix ng/mL vs µg/L
+        kind: main
+        minutes: 2
+        briefing: >
+          One hospital reports PFAS in ng/mL, another in µg/L and the third in
+          nmol/L. Convert everything to one unit, and see what that does to the
+          numbers.
+        hints:
+          - 1 µg/L is 1 ng/mL; nmol/L needs the molar mass of the compound.
+        complete_when:
+          event: standardise.units_harmonised
+          where: {converted_values: {gte: 1}}
+      - slug: impossible-values
+        title: Catch the impossible values
+        kind: side
+        minutes: 1
+        briefing: >
+          A few concentrations are negative. That can't be right. Find them and
+          decide what to do with them.
+        hints:
+          - You can set a value as missing, drop the row, or keep it with a note.
+        complete_when: {event: standardise.value_issues_resolved}
+
+  - slug: fair
+    title: Make it findable
+    pillar: fair
+    missions:
+      - slug: describe
+        title: Describe the dataset
+        kind: main
+        minutes: 2
+        briefing: >
+          Dr. Okafor at Ridgeway Medical Centre can't find your dataset: its
+          description says only "PFAS data". Add what she would search for.
+        hints:
+          - Title, subjects and a real description do most of the work.
+        complete_when: {event: fair.metadata_saved}
+      - slug: fair-80
+        title: Raise the FAIR score above 80
+        kind: main
+        minutes: 2
+        briefing: >
+          The FAIR score checks fifteen principles. Every failed check tells you
+          what to fix. Get the score to 80.
+        hints:
+          - The standard terms you mapped in Act 2 already count for I2.
+          - A licence and provenance are two quick wins.
+        complete_when:
+          event: fair.score_computed
+          where: {score: {gte: 80}}
+      - slug: licence-id
+        title: Pick a licence and get an identifier
+        kind: side
+        minutes: 1
+        briefing: >
+          Data about people is rarely open. Choose how others may get access, and
+          give the dataset a persistent identifier.
+        hints:
+          - Choosing "access on request, under conditions" is a valid FAIR choice.
+        complete_when: {event: fair.identifier_minted}
+
+  - slug: gdpr
+    title: Could anyone be recognised?
+    pillar: gdpr
+    missions:
+      - slug: find-risk
+        title: Find who is at risk
+        kind: main
+        minutes: 2
+        briefing: >
+          The names are gone, but a birth date, a postcode and a delivery date
+          together can still single out one mother. Measure how many people
+          stand out.
+        hints:
+          - The red dots in the diagram are people nobody else shares a profile with.
+        complete_when: {event: gdpr.risk_assessed}
+      - slug: protect
+        title: Protect them
+        kind: main
+        minutes: 3
+        briefing: >
+          Generalise or remove what makes people stand out, until every
+          combination is shared by at least five people.
+        hints:
+          - Try age bands and the first digits of the postcode first.
+        complete_when:
+          event: gdpr.k_anonymity_reached
+          where: {k: {gte: 5}}
+      - slug: play-epsilon
+        title: Play with ε
+        kind: side
+        minutes: 1
+        briefing: >
+          Add noise with differential privacy and slide ε. Watch privacy and
+          accuracy trade off against each other.
+        hints:
+          - Smaller ε means more noise and more privacy.
+        complete_when: {event: gdpr.noise_applied}
+
+  - slug: fl
+    title: Learning without sharing
+    pillar: fl
+    missions:
+      - slug: train
+        title: Train across the three hospitals
+        kind: main
+        minutes: 5
+        briefing: >
+          Train one model on all three hospitals' data, while every record stays
+          where it is. Only model updates travel.
+        hints:
+          - The training contract shows what each hospital has to supply.
+          - Compare the federated line with "each hospital alone".
+        complete_when:
+          event: fl.training_finished
+          where: {sites: {gte: 3}}
+      - slug: add-site
+        title: Add another site
+        kind: side
+        minutes: 2
+        briefing: >
+          A fourth hospital wants to join. Add it and see whether the model gets
+          better.
+        hints:
+          - It is checked against the same training contract first.
+        complete_when: {event: fl.site_added}
+      - slug: split-by-lab
+        title: Split by lab, not by patient
+        kind: side
+        minutes: 2
+        briefing: >
+          What if one party held the lab results and another the questionnaires,
+          for the same mothers? Try vertical federated learning.
+        hints:
+          - Patients are matched by keyed hashes; neither side sees the other's IDs.
+        complete_when: {event: fl.vertical_finished}
+      - slug: second-file
+        title: Add a second file as another site
+        kind: side
+        minutes: 2
+        local_only: true
+        briefing: >
+          Bring a second file of your own and add it as another site. See whether
+          its columns fit the training contract.
+        hints:
+          - Columns that were not standardised cannot be matched.
+        complete_when: {event: fl.site_file_added}
+
+  - slug: finale
+    title: Hand it on
+    pillar: finale
+    missions:
+      - slug: passport
+        title: Get your dataset passport
+        kind: main
+        minutes: 2
+        briefing: >
+          Everything you did is in one place: the FAIR score, the
+          standardisation, the protection and the model. Download it.
+        hints:
+          - The page prints to PDF; the ZIP has the machine-readable parts.
+        complete_when: {event: passport.downloaded}
+      - slug: feedback
+        title: Help us improve the tool
+        kind: side
+        minutes: 5
+        briefing: >
+          Five minutes of your opinion shapes what we build next. Your answers
+          are anonymous.
+        hints:
+          - You can also open the questionnaire any time with "Give feedback".
+        complete_when: {event: feedback.submitted}
