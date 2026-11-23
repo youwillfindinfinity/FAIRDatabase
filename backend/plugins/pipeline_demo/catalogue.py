@@ -12,6 +12,11 @@ stripped before anything reaches the chat guide. Column groups are always
 counts, never column names. ``task_id`` is a string because both
 ``_fd.fl_tasks.id`` and ``_fd.vfl_tasks.id`` are UUIDs; ``dataset_id`` is an
 integer (``_fd.metadata_tables.id``).
+
+An event may also carry ``values``: for a string field, the only strings it may
+hold. For ``fl.training_finished`` the status means: ``completed`` (all rounds
+ran), ``stopped`` (the privacy budget ran out or the user cancelled) or
+``failed`` (an error). Use :func:`check_technical` to validate a payload.
 """
 
 EVENTS = {
@@ -28,6 +33,7 @@ EVENTS = {
     "intake.pseudonyms_viewed": {
         "pillar": "intake",
         "fields": {"dataset_id": int, "algorithm": str, "example_before": str, "example_after": str},
+        "values": {"algorithm": ["HMAC-SHA256", "SHA-256"]},
         "data_fields": ["example_before", "example_after"],
     },
     "standardise.mapping_saved": {
@@ -81,6 +87,10 @@ EVENTS = {
             "task_id": str, "dataset_id": int, "kind": str, "status": str,
             "sites": int, "rounds": int, "epsilon_spent": float,
         },
+        "values": {
+            "status": ["completed", "stopped", "failed"],
+            "kind": ["horizontal", "vertical"],
+        },
         "data_fields": [],
     },
     "fl.site_added": {
@@ -101,7 +111,38 @@ EVENTS = {
     "passport.downloaded": {
         "pillar": "finale",
         "fields": {"dataset_id": int, "format": str},
+        "values": {"format": ["zip"]},
         "data_fields": [],
     },
     "feedback.submitted": {"pillar": "finale", "fields": {}, "data_fields": []},
 }
+
+
+def check_technical(event: str, technical: dict) -> list[str]:
+    """Return human-readable problems with a payload; an empty list means fine."""
+    spec = EVENTS.get(event)
+    if spec is None:
+        return [f"unknown event {event!r}"]
+    problems = []
+    fields = spec["fields"]
+    for name in fields:
+        if name not in technical:
+            problems.append(f"{event}: missing field {name!r}")
+    for name, value in technical.items():
+        if name not in fields:
+            problems.append(f"{event}: unexpected field {name!r}")
+            continue
+        typ = fields[name]
+        if typ is float:
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        else:
+            ok = type(value) is typ
+        if not ok:
+            problems.append(
+                f"{event}: field {name!r} has type {type(value).__name__}, expected {typ.__name__}"
+            )
+            continue
+        allowed = spec.get("values", {}).get(name)
+        if allowed is not None and value not in allowed:
+            problems.append(f"{event}: field {name!r} is {value!r}, allowed: {', '.join(allowed)}")
+    return problems

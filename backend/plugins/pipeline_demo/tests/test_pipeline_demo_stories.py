@@ -80,3 +80,52 @@ def test_every_mission_has_at_least_two_hints():
 
 def test_catalogue_pillars_match_the_kernel():
     assert {e["pillar"] for e in EVENTS.values()} <= set(PILLARS)
+
+
+GOOD_TRAINING = {
+    "task_id": "3f2b8c1e-0000-4000-8000-000000000000", "dataset_id": 1, "kind": "horizontal",
+    "status": "completed", "sites": 3, "rounds": 10, "epsilon_spent": 1.5,
+}
+
+
+def test_check_technical_accepts_a_correct_payload():
+    from plugins.pipeline_demo.catalogue import check_technical
+
+    assert check_technical("fl.training_finished", GOOD_TRAINING) == []
+    assert check_technical("feedback.submitted", {}) == []
+    assert check_technical("gdpr.noise_applied", {"dataset_id": 1, "epsilon": 1}) == []
+
+
+def test_check_technical_reports_each_problem_kind():
+    from plugins.pipeline_demo.catalogue import check_technical
+
+    def problems(**changes):
+        payload = {**GOOD_TRAINING, **changes}
+        payload = {k: v for k, v in payload.items() if v is not ...}
+        return check_technical("fl.training_finished", payload)
+
+    assert any("unknown event" in p for p in check_technical("nope.nothing", {}))
+    assert any("rounds" in p and "missing" in p for p in problems(rounds=...))
+    assert any("surprise" in p and "unexpected" in p for p in problems(surprise=1))
+    assert any("sites" in p and "type" in p for p in problems(sites=True))
+    assert any("rounds" in p and "type" in p for p in problems(rounds="10"))
+    assert any("status" in p and "complete" in p for p in problems(status="complete"))
+
+
+def test_allowed_values_are_str_fields_of_their_event():
+    for name, event in EVENTS.items():
+        for field, allowed in event.get("values", {}).items():
+            assert event["fields"].get(field) is str, f"{name}.{field}"
+            assert allowed and all(isinstance(v, str) for v in allowed), name
+
+
+def test_story_conditions_use_only_allowed_values():
+    for story in load_stories().values():
+        for m in story.missions():
+            allowed_by_field = EVENTS[m.event].get("values", {})
+            for cond in m.conditions:
+                allowed = allowed_by_field.get(cond.field)
+                if allowed is None:
+                    continue
+                vals = cond.value if cond.op == "in" else [cond.value]
+                assert set(vals) <= set(allowed), f"{m.slug}: {cond.field} {vals}"
