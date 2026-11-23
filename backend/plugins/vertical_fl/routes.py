@@ -59,7 +59,7 @@ def _sigma_list(task_sigma, task_types):
 # ── Task endpoints ─────────────────────────────────────────────────────────────
 
 @routes.post("/tasks")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def create_task():
     payload = request.get_json(silent=True) or {}
     missing = {"dp_epsilon", "rounds_total"} - set(payload)
@@ -129,7 +129,7 @@ def create_task():
 
 
 @routes.get("/tasks")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def list_tasks():
     tasks = vfl_db.list_tasks(g.db, user_id=g.user, is_admin=(g.role == "admin"))
     for t in tasks:
@@ -139,7 +139,7 @@ def list_tasks():
 
 
 @routes.get("/tasks/<task_id>")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def get_task(task_id):
     task, err = _load_task_authorized(task_id)
     if err:
@@ -150,7 +150,7 @@ def get_task(task_id):
 # ── Party registration ─────────────────────────────────────────────────────────
 
 @routes.post("/tasks/<task_id>/parties")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def register_party(task_id):
     task, err = _load_task_authorized(task_id)
     if err:
@@ -173,7 +173,7 @@ def register_party(task_id):
 # ── PSI ────────────────────────────────────────────────────────────────────────
 
 @routes.post("/tasks/<task_id>/psi")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def submit_psi(task_id):
     task, err = _load_task_authorized(task_id)
     if err:
@@ -199,7 +199,7 @@ def submit_psi(task_id):
 
 
 @routes.get("/tasks/<task_id>/psi/status")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def psi_status(task_id):
     task, err = _load_task_authorized(task_id)
     if err:
@@ -213,7 +213,7 @@ def psi_status(task_id):
 # ── Round: embeddings + gradients ─────────────────────────────────────────────
 
 @routes.post("/tasks/<task_id>/rounds/<int:round_n>/embeddings")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def submit_embeddings(task_id, round_n):
     # torch imported lazily — plugin loads without it installed
     import numpy as np
@@ -342,7 +342,7 @@ def submit_embeddings(task_id, round_n):
 
 
 @routes.get("/tasks/<task_id>/rounds/<int:round_n>/gradients/<site_id>")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def get_gradients(task_id, round_n, site_id):
     # Parties poll this after submitting embeddings to get their gradient slice
     task, err = _load_task_authorized(task_id)
@@ -368,7 +368,7 @@ def get_gradients(task_id, round_n, site_id):
 # ── Model + simulate + export ─────────────────────────────────────────────────
 
 @routes.get("/tasks/<task_id>/model")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def get_model(task_id):
     task, err = _load_task_authorized(task_id)
     if err:
@@ -380,7 +380,7 @@ def get_model(task_id):
 
 
 @routes.post("/tasks/<task_id>/simulate")
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def run_simulation(task_id):
     # torch imported lazily — plugin loads without it installed
     import numpy as np
@@ -505,7 +505,7 @@ def run_simulation(task_id):
 
 
 @routes.get("/tasks/<task_id>/export")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def export_task(task_id):
     import json as _json
     task, err = _load_task_authorized(task_id)

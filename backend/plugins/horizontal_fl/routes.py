@@ -103,7 +103,7 @@ def federated_ui():
 # ── Task endpoints ─────────────────────────────────────────────────────────────
 
 @routes.route("/tasks", methods=["POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def create_task():
     payload = request.get_json(silent=True) or {}
     required = {"dp_epsilon", "rounds_total"}
@@ -166,7 +166,7 @@ def create_task():
 
 
 @routes.route("/tasks", methods=["GET"])
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def list_tasks():
     """Return all FL tasks as JSON (used by the UI to refresh the tasks table)."""
     try:
@@ -198,7 +198,7 @@ def list_tasks():
 
 
 @routes.route("/tasks/<task_id>", methods=["GET"])
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def get_task(task_id):
     task, _authz_err = _load_task_authorized(task_id)
     if _authz_err:
@@ -207,7 +207,7 @@ def get_task(task_id):
 
 
 @routes.route("/tasks/<task_id>/cancel", methods=["POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def cancel_task(task_id):
     """Mark a stuck or unwanted task as cancelled (status → failed)."""
     task, _authz_err = _load_task_authorized(task_id)
@@ -220,7 +220,7 @@ def cancel_task(task_id):
 
 
 @routes.route("/tasks/<task_id>/export", methods=["GET"])
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def export_task(task_id):
     """
     Export FL task results as JSON: task config + per-round epsilon log.
@@ -287,7 +287,7 @@ def export_task(task_id):
 
 
 @routes.route("/tasks/<task_id>/rounds", methods=["GET"])
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def list_rounds(task_id):
     task, _authz_err = _load_task_authorized(task_id)
     if _authz_err:
@@ -421,7 +421,7 @@ def submit_gradients(task_id, round_n):
 
 
 @routes.route("/tasks/<task_id>/model", methods=["GET"])
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def get_model(task_id):
     task, _authz_err = _load_task_authorized(task_id)
     if _authz_err:
@@ -433,7 +433,7 @@ def get_model(task_id):
 
 
 @routes.route("/tasks/<task_id>/simulate", methods=["POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def run_simulation(task_id):
     """
     Execute all FL rounds in-process for simulation tasks.

@@ -32,7 +32,7 @@ routes = Blueprint("data_generalization_routes", __name__)
 
 
 @routes.route("/data_generalization", methods=["GET", "POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def data_generalization():
     """
     Perform data generalization through a user-guided, stepwise process.
@@ -77,7 +77,7 @@ def data_generalization():
 
 
 @routes.route("/consolidated_return", methods=["GET", "POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def consolidated_return():
     """
     Handles step transitions in the data generalization process by updating
@@ -144,7 +144,7 @@ def consolidated_return():
 
 
 @routes.route("/reset_generalization", methods=["GET"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def reset_generalization():
     """
     Clear all data-generalization session state so the user can upload a new dataset.
@@ -170,7 +170,7 @@ def reset_generalization():
 
 
 @routes.route("/p29score", methods=["GET", "POST"])
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def data_p29score():
     """
     Calculate the p29 score based on selected quasi-identifiers and sensitive attributes.
@@ -195,7 +195,7 @@ def data_p29score():
 
 
 @routes.route("/download_generalized", methods=["GET"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def download_generalized():
     """
     Download the anonymised/generalised CSV dataset from the current session.
@@ -267,7 +267,7 @@ def upload_metadata(table_name):
 
 
 @routes.route("/datasets/<dataset_id>/fl-enroll", methods=["POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def fl_enroll(dataset_id):
     """
     Mark a dataset as FL-eligible after P29 assessment passes.

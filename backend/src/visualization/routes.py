@@ -97,7 +97,7 @@ def visualization():
 
 
 @routes.route("/dataset/<table_name>")
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def dataset_visualization(table_name):
     """
     Generate beta diversity visualization for a specific dataset.

@@ -20,7 +20,7 @@ routes = Blueprint("privacy_routes", __name__)
 
 
 @routes.route("/privacy_processing")
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def privacy_processing():
     """
     Run privacy enforcement analysis on uploaded data.
@@ -42,7 +42,7 @@ def privacy_processing():
 
 
 @routes.route("/differential_privacy", methods=["GET", "POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def differential_privacy():
     """
     Add differential privacy noise to selected data columns.
@@ -67,7 +67,7 @@ def differential_privacy():
 
 
 @routes.route("/fl-budget/<dataset_id>", methods=["GET"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def fl_budget(dataset_id):
     """
     Return the remaining DP epsilon budget for a dataset enrolled in FL.

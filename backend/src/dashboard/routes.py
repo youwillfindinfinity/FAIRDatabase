@@ -173,7 +173,7 @@ def upload():
 
 
 @routes.route("/display", methods=["GET", "POST"])
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def display():
     """
     Search and download filtered database tables as zipped CSVs.
@@ -303,7 +303,7 @@ def display():
 
 
 @routes.route("/search", methods=["GET", "POST"])
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def search():
     """
     Search and display PostgreSQL table names and matching column results.
@@ -525,7 +525,7 @@ def update():
 
 
 @routes.route("/table_preview", methods=["GET", "POST"])
-@login_required("admin", "curator", "accessor")
+@login_required("admin", "curator", "accessor", "tester")
 def table_preview():
     """
     Route to preview table data and display metadata statistics.
