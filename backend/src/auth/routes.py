@@ -11,9 +11,10 @@ from flask import (
     Blueprint,
     url_for,
 )
+
 from config import get_db, limiter, supabase_extension
 from .form import LoginHandler, RegisterHandler
-from .guest import active_guest_count, create_guest, safe_next
+from .guest import active_guest_count, create_guest, guest_is_active, safe_next
 
 routes = Blueprint("auth_routes", __name__)
 
@@ -148,8 +149,14 @@ def guest():
         abort(404)
     if session.get("user") and not session.get("is_guest"):
         return redirect(safe_next(request.form.get("next"), default="/demo/"))
-    full = ("The demo is full or unavailable right now. Please try again later.", 503)
     db = get_db()
+    if (
+        session.get("is_guest")
+        and db is not None
+        and guest_is_active(db, session["user"]) is True
+    ):
+        return redirect(safe_next(request.form.get("next"), default="/demo/"))
+    full = ("The demo is full or unavailable right now. Please try again later.", 503)
     if db is None or active_guest_count(db) >= current_app.config.get("GUEST_MAX_ACTIVE", 200):
         return full
     try:

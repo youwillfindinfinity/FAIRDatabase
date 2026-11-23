@@ -163,9 +163,10 @@ def test_login_drops_the_guest_flag(app, monkeypatch):
     with app.test_request_context("/auth/login", method="POST",
                                   data={"email": "a@b.c", "password": "x"}):
         from flask import session as s
-        s.update({"user": "g1", "is_guest": True})
+        s.update({"user": "g1", "is_guest": True, "demo_session_id": 7})
         form.LoginHandler().handle_auth()
         assert s["user"] == "u2" and "is_guest" not in s
+        assert "demo_session_id" not in s
 
 
 def test_guest_route_starts_a_guest_session(app, monkeypatch):
@@ -181,3 +182,15 @@ def test_guest_route_starts_a_guest_session(app, monkeypatch):
 def test_guest_route_is_404_when_disabled(app):
     app.config["GUEST_ACCOUNTS"] = False
     assert app.test_client().post("/auth/guest").status_code == 404
+
+
+def test_returning_active_guest_keeps_their_account(app, monkeypatch):
+    made = _route_stubs(monkeypatch)
+    monkeypatch.setattr(auth_routes, "guest_is_active", lambda db, uid: True)
+    client = app.test_client()
+    _as_guest(client)
+    resp = client.post("/auth/guest", data={"next": "/demo/board"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/board")
+    assert made == []
+    with client.session_transaction() as sess:
+        assert sess["user"] == "g1"

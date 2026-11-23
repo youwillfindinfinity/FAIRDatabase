@@ -86,6 +86,7 @@ class LoginHandler:
             return render_template("auth/login.html"), 400
 
         session.pop("is_guest", None)
+        session.pop("demo_session_id", None)
         session["email"] = self.email
         session["user"] = signup_resp.user.id
 

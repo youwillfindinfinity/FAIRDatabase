@@ -1,6 +1,8 @@
 """Routes of the pipeline demo plugin. See README.md."""
 from __future__ import annotations
 
+import logging
+
 from flask import (
     Blueprint,
     abort,
@@ -24,6 +26,9 @@ from .story import load_stories
 
 # Same tuple as roles_required in plugin.py; guests are denied any route that omits "guest".
 DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "guest")
+
+_log = logging.getLogger(__name__)
+_mode_warned = False
 
 routes = Blueprint("pipeline_demo_routes", __name__)
 
@@ -59,7 +64,16 @@ def _session_context():
     return row, story, recorder.completed_missions(g.db, session_id)
 
 
+def _warn_guest_mode_mismatch():
+    global _mode_warned
+    if not _mode_warned and guest_accounts_enabled() and demo_mode() != "hosted":
+        _mode_warned = True
+        _log.warning("Guest accounts are on but FAIRDB_DEMO_MODE is not 'hosted'; guests are "
+                     "kept in hosted mode, but set FAIRDB_DEMO_MODE=hosted for a public demo.")
+
+
 def _render_start(logged_in):
+    _warn_guest_mode_mismatch()
     return render_template(
         "pipeline_demo/start.html",
         base_template="dashboard/layout.html" if logged_in else "auth/login_layout.html",
@@ -93,8 +107,9 @@ def start_session():
     slug = (request.form.get("story") or "").strip()
     if slug not in load_stories():
         abort(400, description="Unknown story")
+    mode = "hosted" if guests.is_guest() else demo_mode()
     try:
-        session_id = recorder.start_session(g.db, g.user, slug, demo_mode(), commit=False)
+        session_id = recorder.start_session(g.db, g.user, slug, mode, commit=False)
         audit.record("pipeline_demo_sessions", actor=g.user, action="create",
                      after={"id": session_id, "story": slug})
         g.db.commit()
