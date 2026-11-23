@@ -21,7 +21,7 @@ from kernel.loader import (
 from src.exceptions import GenericExceptionHandler
 from src.csrf import init_csrf
 from src.auth.routes import routes as auth_routes
-from src.auth.guest_cleanup import run_purge_once, start_purge_thread
+from src.auth.guest_cleanup import install_purge_on_first_request, run_purge_once
 from src.dashboard.routes import routes as dashboard_routes
 from src.data.routes import routes as data_routes
 from src.privacy.routes import routes as privacy_routes
@@ -262,12 +262,16 @@ def create_app(db_name=None):
     init_csrf(app)
 
     if app.config.get("GUEST_ACCOUNTS") and app.config.get("ENV") != "testing":
-        start_purge_thread(app)
+        install_purge_on_first_request(app)
 
     @app.cli.command("purge-guests")
     def purge_guests_command():
         """Delete expired guest accounts and everything they created."""
-        print(f"Purged {run_purge_once(app)} expired guest account(s).")
+        n = run_purge_once(app)
+        if n is None:
+            print("Guest purge did not run (no database connection, or another worker is purging). See the log.")
+            raise SystemExit(1)
+        print(f"Purged {n} expired guest account(s).")
 
     @app.before_request
     def before_request():
