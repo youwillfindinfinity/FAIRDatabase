@@ -13,7 +13,7 @@ from flask import (
 )
 from config import get_db, limiter, supabase_extension
 from .form import LoginHandler, RegisterHandler
-from .guest import create_guest, safe_next
+from .guest import active_guest_count, create_guest, safe_next
 
 routes = Blueprint("auth_routes", __name__)
 
@@ -146,11 +146,21 @@ def guest():
     """Start a temporary guest account (hosted pipeline demo only)."""
     if not current_app.config.get("GUEST_ACCOUNTS"):
         abort(404)
-    user_id, email = create_guest(
-        supabase_extension.client.auth.admin,
-        get_db(),
-        current_app.config.get("GUEST_TTL_HOURS", 24),
-    )
+    if session.get("user") and not session.get("is_guest"):
+        return redirect(safe_next(request.form.get("next"), default="/demo/"))
+    full = ("The demo is full or unavailable right now. Please try again later.", 503)
+    db = get_db()
+    if db is None or active_guest_count(db) >= current_app.config.get("GUEST_MAX_ACTIVE", 200):
+        return full
+    try:
+        user_id, email = create_guest(
+            supabase_extension.client.auth.admin,
+            db,
+            current_app.config.get("GUEST_TTL_HOURS", 24),
+        )
+    except Exception:  # noqa: BLE001
+        current_app.logger.exception("could not create a guest account")
+        return full
     session.clear()
     session["user"] = user_id
     session["email"] = email

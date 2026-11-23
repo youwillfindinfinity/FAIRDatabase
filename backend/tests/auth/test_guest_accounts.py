@@ -93,6 +93,21 @@ def test_create_guest_removes_the_account_if_the_database_fails():
     assert admin.deleted == ["aaaaaaaa-0000-0000-0000-000000000001"]
 
 
+def test_create_guest_keeps_the_original_error_when_cleanup_fails(caplog):
+    admin = FakeAdmin(delete_error=RuntimeError("supabase down"))
+    db = FakeDB(fail_on="_fd.guest_accounts")
+    with pytest.raises(RuntimeError, match="db failure"):
+        guest.create_guest(admin, db, ttl_hours=24, now=NOW)
+    assert "aaaaaaaa-0000-0000-0000-000000000001" in caplog.text
+
+
+def test_active_guest_count_reads_the_count_and_fails_closed():
+    assert guest.active_guest_count(FakeDB(rows=[(7,)])) == 7
+    db = FakeDB(fail_on="_fd.guest_accounts")
+    assert guest.active_guest_count(db) > 10**9
+    assert db.rollbacks == 1
+
+
 def test_purge_runs_hooks_then_deletes_rows_and_account():
     calls = []
     guest.register_purge_hook(lambda cur, uid: calls.append(uid))
@@ -110,6 +125,13 @@ def test_purge_keeps_the_rows_when_the_account_cannot_be_deleted():
     with pytest.raises(RuntimeError):
         guest.purge_guest(admin, db, "u1")
     assert db.commits == 0 and db.rollbacks == 1
+
+
+def test_purge_does_not_treat_free_text_not_found_as_gone():
+    admin, db = FakeAdmin(delete_error=RuntimeError("not found somewhere")), FakeDB()
+    with pytest.raises(RuntimeError):
+        guest.purge_guest(admin, db, "u1")
+    assert db.commits == 0
 
 
 def test_purge_treats_an_already_deleted_account_as_done():
@@ -155,6 +177,13 @@ def test_hooks_register_once():
         ("https://evil.example/", "/demo/"),
         ("//evil.example/", "/demo/"),
         ("/\\evil.example", "/demo/"),
+        ("/\t/evil", "/demo/"),
+        ("/\n/evil", "/demo/"),
+        ("/\r/evil", "/demo/"),
+        ("/ /evil", "/demo/"),
+        ("javascript:alert(1)", "/demo/"),
+        ("/demo/board?pillar=fair", "/demo/board?pillar=fair"),
+        ("/%2F%2Fevil", "/%2F%2Fevil"),
     ],
 )
 def test_safe_next_only_allows_local_paths(value, expected):

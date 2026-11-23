@@ -85,6 +85,7 @@ class LoginHandler:
             flash("Invalid email or password", "danger")
             return render_template("auth/login.html"), 400
 
+        session.pop("is_guest", None)
         session["email"] = self.email
         session["user"] = signup_resp.user.id
 

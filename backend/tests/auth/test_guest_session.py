@@ -11,10 +11,13 @@ from src.auth import decorators, routes as auth_routes
 def app(monkeypatch):
     app = Flask(__name__)
     app.secret_key = "test"
-    app.config.update(TESTING=True, GUEST_ACCOUNTS=True, GUEST_TTL_HOURS=24)
+    app.config.update(TESTING=True, GUEST_ACCOUNTS=True, GUEST_TTL_HOURS=24, GUEST_MAX_ACTIVE=200)
     main = Blueprint("main_routes", __name__)
     main.add_url_rule("/", "index", lambda: "home")
     app.register_blueprint(main)
+    dash = Blueprint("dashboard_routes", __name__)
+    dash.add_url_rule("/dashboard/", "dashboard", lambda: "dash")
+    app.register_blueprint(dash)
     app.register_blueprint(auth_routes.routes, url_prefix="/auth")
 
     @app.route("/protected")
@@ -60,17 +63,76 @@ def test_normal_users_skip_the_guest_check(app, monkeypatch):
     assert called == []
 
 
-def test_guest_route_starts_a_guest_session(app, monkeypatch):
+def _route_stubs(monkeypatch, count=0, create=None):
     made = []
     monkeypatch.setattr(
         auth_routes, "supabase_extension",
         SimpleNamespace(client=SimpleNamespace(auth=SimpleNamespace(admin="ADMIN"))),
     )
     monkeypatch.setattr(auth_routes, "get_db", lambda: "DB")
-    monkeypatch.setattr(
-        auth_routes, "create_guest",
-        lambda admin, db, ttl: made.append((admin, db, ttl)) or ("g1", "guest-x@guest.invalid"),
+    monkeypatch.setattr(auth_routes, "active_guest_count", lambda db: count)
+
+    def default(admin, db, ttl):
+        made.append((admin, db, ttl))
+        return "g1", "guest-x@guest.invalid"
+
+    monkeypatch.setattr(auth_routes, "create_guest", create or default)
+    return made
+
+
+def test_guest_route_is_503_when_full(app, monkeypatch):
+    made = _route_stubs(monkeypatch, count=200)
+    resp = app.test_client().post("/auth/guest")
+    assert resp.status_code == 503 and made == []
+
+
+def test_guest_route_is_503_without_a_database(app, monkeypatch):
+    made = _route_stubs(monkeypatch)
+    monkeypatch.setattr(auth_routes, "get_db", lambda: None)
+    assert app.test_client().post("/auth/guest").status_code == 503 and made == []
+
+
+def test_guest_route_is_503_when_creation_fails(app, monkeypatch):
+    def boom(admin, db, ttl):
+        raise RuntimeError("supabase down")
+
+    _route_stubs(monkeypatch, create=boom)
+    assert app.test_client().post("/auth/guest").status_code == 503
+
+
+def test_signed_in_real_user_gets_no_guest(app, monkeypatch):
+    made = _route_stubs(monkeypatch)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user"] = "u1"
+    resp = client.post("/auth/guest", data={"next": "/demo/board"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/board")
+    assert made == []
+    with client.session_transaction() as sess:
+        assert sess["user"] == "u1" and "is_guest" not in sess
+
+
+def test_login_drops_the_guest_flag(app, monkeypatch):
+    from src.auth import form
+
+    auth = SimpleNamespace(
+        sign_in_with_password=lambda creds: SimpleNamespace(user=SimpleNamespace(id="u2"))
     )
+    monkeypatch.setattr(
+        form, "supabase_extension", SimpleNamespace(client=SimpleNamespace(auth=auth))
+    )
+    client = app.test_client()
+    _as_guest(client)
+    with app.test_request_context("/auth/login", method="POST",
+                                  data={"email": "a@b.c", "password": "x"}):
+        from flask import session as s
+        s.update({"user": "g1", "is_guest": True})
+        form.LoginHandler().handle_auth()
+        assert s["user"] == "u2" and "is_guest" not in s
+
+
+def test_guest_route_starts_a_guest_session(app, monkeypatch):
+    made = _route_stubs(monkeypatch)
     client = app.test_client()
     resp = client.post("/auth/guest", data={"next": "https://evil.example/"})
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/")

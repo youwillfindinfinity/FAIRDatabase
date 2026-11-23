@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import logging
 import secrets
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from flask import g
 
 __all__ = [
     "GUEST_EMAIL_DOMAIN",
+    "active_guest_count",
     "create_guest",
     "guest_is_active",
     "expired_guests",
@@ -45,7 +48,16 @@ def is_guest() -> bool:
 
 def safe_next(value, default="/demo/") -> str:
     """Only same-site paths; anything else falls back to ``default``."""
-    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+    if (
+        not value
+        or not value.startswith("/")
+        or value.startswith("//")
+        or "\\" in value
+        or any(ord(c) < 0x21 or ord(c) == 0x7F for c in value)
+    ):
+        return default
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc:
         return default
     return value
 
@@ -71,10 +83,27 @@ def create_guest(auth_admin, db, ttl_hours, now=None):
             )
         db.commit()
     except Exception:
-        db.rollback()
-        auth_admin.delete_user(user_id)  # no account without its guest row
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            _log.exception("rollback failed while creating guest %s", user_id)
+        try:
+            auth_admin.delete_user(user_id)  # no account without its guest row
+        except Exception:  # noqa: BLE001
+            _log.exception("could not delete half-created guest account %s", user_id)
         raise
     return user_id, email
+
+
+def active_guest_count(db) -> int:
+    """Number of unexpired guests. Fails closed: a huge number on error."""
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT count(*) FROM _fd.guest_accounts WHERE expires_at > now()")
+            return int(cur.fetchone()[0])
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return sys.maxsize
 
 
 def guest_is_active(db, user_id) -> bool:
@@ -105,7 +134,7 @@ def _delete_account(auth_admin, user_id) -> None:
     try:
         auth_admin.delete_user(user_id)
     except Exception as exc:  # noqa: BLE001
-        if getattr(exc, "status", None) == 404 or "not found" in str(exc).lower():
+        if getattr(exc, "status", None) == 404 or getattr(exc, "code", None) == "user_not_found":
             return  # already gone: the purge can finish
         raise
 

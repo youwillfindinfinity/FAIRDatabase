@@ -11,6 +11,15 @@ import os
 # from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _env_number(name, default, cast):
+    """Numeric setting from the environment; malformed values use the default."""
+    try:
+        return cast(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
 # import os
 
 import psycopg2
@@ -104,7 +113,8 @@ class Config:
     GUEST_ACCOUNTS = os.getenv("FAIRDB_GUEST_ACCOUNTS", "false").strip().lower() in (
         "1", "true", "yes",
     )
-    GUEST_TTL_HOURS = float(os.getenv("FAIRDB_GUEST_TTL_HOURS", "24"))
+    GUEST_TTL_HOURS = _env_number("FAIRDB_GUEST_TTL_HOURS", 24.0, float)
+    GUEST_MAX_ACTIVE = _env_number("FAIRDB_GUEST_MAX_ACTIVE", 200, int)
 
 
 class Supabase:
