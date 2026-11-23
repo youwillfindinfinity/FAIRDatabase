@@ -3,9 +3,18 @@
 A story is a YAML file in ``stories/``. Each mission names the trace event that
 completes it and optional conditions on that event's technical values, e.g.
 ``complete_when: {event: fair.score_computed, where: {score: {gte: 80}}}``.
+
+Every malformed file raises :class:`StoryError` naming the file, act and mission.
+
+Matching rules: a condition on a field the event does not carry never matches,
+whatever the operator (so ``truthy: false`` and ``ne`` do not match a missing
+field either). Ordering operators (gt, gte, lt, lte) only match real numbers;
+booleans and strings never match them.
 """
 from __future__ import annotations
 
+import math
+import types
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -23,18 +32,20 @@ __all__ = [
     "Story",
     "load_story",
     "load_stories",
+    "reload_stories",
     "mission_matches",
 ]
 
 STORIES_DIR = Path(__file__).resolve().parent / "stories"
 KINDS = ("main", "side")
+_ORDERING = ("gt", "gte", "lt", "lte")
 _OPS = {
     "eq": lambda a, b: a == b,
     "ne": lambda a, b: a != b,
-    "gt": lambda a, b: a is not None and a > b,
-    "gte": lambda a, b: a is not None and a >= b,
-    "lt": lambda a, b: a is not None and a < b,
-    "lte": lambda a, b: a is not None and a <= b,
+    "gt": lambda a, b: a > b,
+    "gte": lambda a, b: a >= b,
+    "lt": lambda a, b: a < b,
+    "lte": lambda a, b: a <= b,
     "in": lambda a, b: a in b,
     "truthy": lambda a, b: bool(a) is bool(b),
 }
@@ -42,6 +53,10 @@ _OPS = {
 
 class StoryError(ValueError):
     pass
+
+
+def _is_number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
 @dataclass(frozen=True)
@@ -53,8 +68,11 @@ class Condition:
     def holds(self, technical: dict) -> bool:
         if self.field not in technical:
             return False
+        actual = technical[self.field]
+        if self.op in _ORDERING and not _is_number(actual):
+            return False
         try:
-            return _OPS[self.op](technical[self.field], self.value)
+            return _OPS[self.op](actual, self.value)
         except TypeError:
             return False
 
@@ -105,82 +123,183 @@ class Story:
         raise KeyError(mission_slug)
 
 
-def _need(d, key, where):
-    if key not in d or d[key] in (None, ""):
+def _string(d, key, where):
+    if key not in d or d[key] is None:
         raise StoryError(f"{where}: missing {key!r}")
-    return d[key]
+    v = d[key]
+    if not isinstance(v, str) or not v.strip():
+        raise StoryError(f"{where}: {key!r} must be a non-empty string, not {v!r}")
+    return v
+
+
+def _mapping(v, what, where):
+    if not isinstance(v, dict):
+        raise StoryError(f"{where}: {what} must be a mapping")
+    return v
+
+
+def _items(d, key, where):
+    if key not in d or d[key] is None:
+        raise StoryError(f"{where}: missing {key!r}")
+    v = d[key]
+    if not isinstance(v, list) or not v:
+        raise StoryError(f"{where}: {key!r} must be a non-empty list")
+    return v
+
+
+def _hints(d, where):
+    v = d.get("hints", [])
+    if not isinstance(v, list) or not all(isinstance(h, str) for h in v):
+        raise StoryError(f"{where}: 'hints' must be a list of strings")
+    return tuple(v)
+
+
+def _flag(d, key, where):
+    v = d.get(key, False)
+    if not isinstance(v, bool):
+        raise StoryError(f"{where}: {key!r} must be true or false, not {v!r}")
+    return v
+
+
+def _minutes(d, where):
+    v = d.get("minutes", 1)
+    if not _is_number(v) or not math.isfinite(v) or v <= 0:
+        raise StoryError(f"{where}: 'minutes' must be a positive finite number, not {v!r}")
+    return float(v)
+
+
+def _check_value(op, value, fld, where):
+    if op == "in":
+        if not isinstance(value, list):
+            raise StoryError(f"{where}: operator 'in' needs a list on {fld!r}")
+        return tuple(value)
+    if op in _ORDERING:
+        if not _is_number(value):
+            raise StoryError(f"{where}: operator {op!r} needs a number on {fld!r}, not {value!r}")
+    elif op == "truthy":
+        if not isinstance(value, bool):
+            raise StoryError(f"{where}: operator 'truthy' needs true or false on {fld!r}")
+    elif value is not None and not isinstance(value, (str, int, float, bool)):
+        raise StoryError(f"{where}: operator {op!r} needs a single value on {fld!r}")
+    return value
 
 
 def _conditions(where_spec, where):
     out = []
     for fld, spec in (where_spec or {}).items():
+        if not isinstance(fld, str):
+            raise StoryError(f"{where}: condition field names must be strings, not {fld!r}")
         if not isinstance(spec, dict) or len(spec) != 1:
             raise StoryError(f"{where}: condition on {fld!r} must be one operator")
         (op, value), = spec.items()
         if op not in _OPS:
             raise StoryError(f"{where}: unknown operator {op!r} on {fld!r}")
-        out.append(Condition(str(fld), op, value))
+        out.append(Condition(fld, op, _check_value(op, value, fld, where)))
     return tuple(out)
+
+
+def _mission(m, aw, pillar):
+    mw = f"{aw}: mission {m.get('slug', '?')!r}"
+    slug = _string(m, "slug", mw)
+    kind = _string(m, "kind", mw)
+    if kind not in KINDS:
+        raise StoryError(f"{mw}: kind must be one of {KINDS}, not {kind!r}")
+    done = _mapping(_need_present(m, "complete_when", mw), "'complete_when'", mw)
+    where_spec = done.get("where")
+    if where_spec is not None:
+        _mapping(where_spec, "'where'", mw)
+    return Mission(
+        slug=slug,
+        title=_string(m, "title", mw),
+        pillar=pillar,
+        kind=kind,
+        minutes=_minutes(m, mw),
+        briefing=_string(m, "briefing", mw).strip(),
+        hints=_hints(m, mw),
+        event=_string(done, "event", mw),
+        conditions=_conditions(where_spec, mw),
+        local_only=_flag(m, "local_only", mw),
+    )
+
+
+def _need_present(d, key, where):
+    if key not in d or d[key] is None:
+        raise StoryError(f"{where}: missing {key!r}")
+    return d[key]
 
 
 def load_story(path) -> Story:
     path = Path(path)
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise StoryError(f"{path.name}: not valid YAML: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StoryError(f"{path.name}: cannot read the file: {exc}") from exc
     where = path.name
-    acts, seen = [], set()
-    for a in _need(raw, "acts", where):
+    _mapping(raw, "top level", where)
+    acts, seen, act_slugs = [], set(), set()
+    for i, a in enumerate(_items(raw, "acts", where), 1):
+        if not isinstance(a, dict):
+            raise StoryError(f"{where}: act #{i} must be a mapping")
         aw = f"{where}: act {a.get('slug', '?')!r}"
-        pillar = _need(a, "pillar", aw)
+        slug = _string(a, "slug", aw)
+        if slug in act_slugs:
+            raise StoryError(f"{aw}: duplicate act slug {slug!r}")
+        act_slugs.add(slug)
+        pillar = _string(a, "pillar", aw)
         if pillar not in PILLARS:
             raise StoryError(f"{aw}: unknown pillar {pillar!r}")
         missions = []
-        for m in _need(a, "missions", aw):
-            mw = f"{aw}: mission {m.get('slug', '?')!r}"
-            slug = _need(m, "slug", mw)
-            if slug in seen:
-                raise StoryError(f"{where}: duplicate mission slug {slug!r}")
-            seen.add(slug)
-            kind = _need(m, "kind", mw)
-            if kind not in KINDS:
-                raise StoryError(f"{mw}: kind must be one of {KINDS}, not {kind!r}")
-            done = _need(m, "complete_when", mw)
-            missions.append(
-                Mission(
-                    slug=slug,
-                    title=_need(m, "title", mw),
-                    pillar=pillar,
-                    kind=kind,
-                    minutes=float(m.get("minutes", 1)),
-                    briefing=str(_need(m, "briefing", mw)).strip(),
-                    hints=tuple(str(h) for h in m.get("hints", [])),
-                    event=_need(done, "event", mw),
-                    conditions=_conditions(done.get("where"), mw),
-                    local_only=bool(m.get("local_only", False)),
-                )
-            )
+        for j, m in enumerate(_items(a, "missions", aw), 1):
+            if not isinstance(m, dict):
+                raise StoryError(f"{aw}: mission #{j} must be a mapping")
+            mission = _mission(m, aw, pillar)
+            if mission.slug in seen:
+                raise StoryError(f"{where}: duplicate mission slug {mission.slug!r}")
+            seen.add(mission.slug)
+            missions.append(mission)
         if not any(m.kind == "main" for m in missions):
             raise StoryError(f"{aw}: has no main mission")
-        acts.append(Act(_need(a, "slug", aw), _need(a, "title", aw), pillar, tuple(missions)))
+        acts.append(Act(slug, _string(a, "title", aw), pillar, tuple(missions)))
     return Story(
-        slug=_need(raw, "slug", where),
-        title=_need(raw, "title", where),
-        premise=str(_need(raw, "premise", where)).strip(),
-        dataset=_need(raw, "dataset", where),
+        slug=_string(raw, "slug", where),
+        title=_string(raw, "title", where),
+        premise=_string(raw, "premise", where).strip(),
+        dataset=_string(raw, "dataset", where),
         acts=tuple(acts),
     )
 
 
 @lru_cache(maxsize=8)
-def _load_dir(directory: str) -> dict:
-    return {s.slug: s for s in (load_story(p) for p in sorted(Path(directory).glob("*.yaml")))}
+def _load_dir(directory: str):
+    root = Path(directory)
+    if not root.is_dir():
+        raise StoryError(f"{directory}: not a directory")
+    stories, origin = {}, {}
+    for p in sorted(root.glob("*.yaml")):
+        story = load_story(p)
+        if story.slug in stories:
+            raise StoryError(
+                f"duplicate story slug {story.slug!r} in {origin[story.slug]} and {p.name}"
+            )
+        stories[story.slug] = story
+        origin[story.slug] = p.name
+    return types.MappingProxyType(stories)
 
 
-def load_stories(directory=None) -> dict:
-    """All stories in ``directory`` (default: the plugin's ``stories/``), by slug."""
-    return _load_dir(str(directory or STORIES_DIR))
+def load_stories(directory=None):
+    """Read-only mapping of slug to story for the ``*.yaml`` files in ``directory``.
+
+    Defaults to the plugin's ``stories/``. Other extensions are ignored. The result
+    is cached; call :func:`reload_stories` after editing a file.
+    """
+    return _load_dir(str(Path(directory or STORIES_DIR).resolve()))
+
+
+def reload_stories() -> None:
+    """Forget cached stories (development and tests)."""
+    _load_dir.cache_clear()
 
 
 def mission_matches(mission: Mission, event: str, technical: dict) -> bool:
