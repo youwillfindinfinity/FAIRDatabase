@@ -69,3 +69,15 @@ def test_layout_leaves_out_overlays_whose_condition_is_false():
     )
     overlays.register("t_hidden.html", lambda: False)
     assert 't-hidden' not in _render_layout(app)
+
+
+def test_missing_overlay_template_is_skipped_with_a_warning(caplog):
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    overlays.register("t_missing.html", lambda: True)
+    with caplog.at_level(logging.WARNING):
+        html = _render_layout(app)
+    assert "</body>" in html
+    assert "t_missing.html" in caplog.text

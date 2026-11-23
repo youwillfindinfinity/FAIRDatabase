@@ -7,6 +7,7 @@ import psycopg2
 from flask import Flask, json, g, url_for, redirect, flash, request
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
+from jinja2 import TemplateNotFound
 from supabase import create_client
 
 from config import Config, supabase_extension, limiter, get_db, teardown_db
@@ -274,9 +275,21 @@ def create_app(db_name=None):
             "current_path": request.path if request else "",
         }
 
+    _missing_overlays = set()
+
     @app.context_processor
     def inject_plugin_overlays():
-        return {"plugin_overlays": kernel_overlays.active()}
+        shown = []
+        for name in kernel_overlays.active():
+            try:
+                app.jinja_env.get_template(name)
+            except TemplateNotFound:
+                if name not in _missing_overlays:
+                    _missing_overlays.add(name)
+                    app.logger.warning("Overlay template %s not found; skipped", name)
+                continue
+            shown.append(name)
+        return {"plugin_overlays": shown}
 
     @app.errorhandler(GenericExceptionHandler)
     def handle_generic_exception(e):
