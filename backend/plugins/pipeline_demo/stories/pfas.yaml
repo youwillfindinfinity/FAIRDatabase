@@ -6,7 +6,8 @@ premise: >
   their babies' gut health. Each hospital keeps its own patients, and no patient
   record may leave the building. Your job: take the consortium from messy
   spreadsheets to a shared model, without moving a single record.
-  All hospitals, people and data in this story are fictional.
+  All hospitals, people and data in this story are fictional, and any link you
+  find was built into the synthetic data, not discovered.
 
 acts:
   - slug: intake
@@ -32,10 +33,12 @@ acts:
         minutes: 1
         briefing: >
           Before anything else: which of these columns could point to a real
-          mother or child? The platform has flagged them. Check its suggestions.
+          mother or child? The platform has flagged them. Check its suggestions:
+          names will be removed and patient numbers hashed before anything is
+          stored.
         hints:
-          - Names and patient numbers identify someone on their own.
-          - A birth date plus a postcode can identify someone too, in combination.
+          - 'Names and patient numbers identify someone on their own.'
+          - 'A birth date plus a postcode can identify someone too, in combination.'
         complete_when: {event: intake.identifiers_reviewed}
       - slug: hashed-ids
         title: Look at the hashed patient IDs
@@ -43,9 +46,10 @@ acts:
         minutes: 0.5
         briefing: >
           Patient numbers never enter the database as they are. Open "behind the
-          scenes" and see what was stored instead.
+          scenes" to see what was stored instead, and why nobody can turn it back.
         hints:
-          - The drawer shows one ID before and after hashing.
+          - 'The drawer shows one ID before and after hashing.'
+          - 'The hash uses a secret key held by the server, so guessing numbers and hashing them does not work.'
         complete_when: {event: intake.pseudonyms_viewed}
 
   - slug: standardisation
@@ -72,10 +76,11 @@ acts:
         minutes: 2
         briefing: >
           One hospital reports PFAS in ng/mL, another in µg/L and the third in
-          nmol/L. Convert everything to one unit, and see what that does to the
-          numbers.
+          nmol/L. Until they agree, every comparison between hospitals is wrong.
+          Convert everything to one unit and see what that does to the numbers.
         hints:
-          - 1 µg/L is 1 ng/mL; nmol/L needs the molar mass of the compound.
+          - '1 µg/L is the same as 1 ng/mL, so only the label changes.'
+          - 'nmol/L needs the molar mass of the compound: PFOA and PFOS differ.'
         complete_when:
           event: standardise.units_harmonised
           where: {converted_values: {gte: 1}}
@@ -84,11 +89,15 @@ acts:
         kind: side
         minutes: 1
         briefing: >
-          A few concentrations are negative. That can't be right. Find them and
-          decide what to do with them.
+          A few concentrations are negative. That can't be right, and left in,
+          they would drag every average down. Find them and decide what to do with
+          them.
         hints:
-          - You can set a value as missing, drop the row, or keep it with a note.
-        complete_when: {event: standardise.value_issues_resolved}
+          - 'You can set a value as missing, drop the row, or keep it with a note.'
+          - 'Values like these can come from a measurement below the detection limit that was recorded wrongly.'
+        complete_when:
+          event: standardise.value_issues_resolved
+          where: {resolved: {gte: 1}}
 
   - slug: fair
     title: Make it findable
@@ -102,15 +111,19 @@ acts:
           Dr. Okafor at Ridgeway Medical Centre can't find your dataset: its
           description says only "PFAS data". Add what she would search for.
         hints:
-          - Title, subjects and a real description do most of the work.
-        complete_when: {event: fair.metadata_saved}
+          - 'Title, subjects and a real description do most of the work.'
+          - 'Think of the words Dr. Okafor would type into the search box.'
+        complete_when:
+          event: fair.metadata_saved
+          where: {filled_fields: {gte: 3}}
       - slug: fair-80
-        title: Raise the FAIR score above 80
+        title: Reach a FAIR score of 80
         kind: main
         minutes: 2
         briefing: >
-          The FAIR score checks fifteen principles. Every failed check tells you
-          what to fix. Get the score to 80.
+          The FAIR score checks fifteen principles, and every failed check tells
+          you what to fix. Partners only find and reuse data that scores well. Get
+          the score to 80.
         hints:
           - The standard terms you mapped in Act 2 already count for I2.
           - A licence and provenance are two quick wins.
@@ -123,9 +136,11 @@ acts:
         minutes: 1
         briefing: >
           Data about people is rarely open. Choose how others may get access, and
-          give the dataset a persistent identifier.
+          give the dataset a persistent identifier on this platform so it can be
+          cited.
         hints:
-          - Choosing "access on request, under conditions" is a valid FAIR choice.
+          - 'Choosing "access on request, under conditions" is a valid FAIR choice.'
+          - 'The identifier is local to this platform; a public DOI would need a DataCite account.'
         complete_when: {event: fair.identifier_minted}
 
   - slug: gdpr
@@ -137,21 +152,24 @@ acts:
         kind: main
         minutes: 2
         briefing: >
-          The names are gone, but a birth date, a postcode and a delivery date
-          together can still single out one mother. Measure how many people
-          stand out.
+          Names were removed and patient numbers hashed in Act 1, but a birth
+          date, a postcode and a delivery date together can still single out one
+          mother. Measure how many people stand out.
         hints:
-          - The red dots in the diagram are people nobody else shares a profile with.
+          - 'The red dots in the diagram are people nobody else shares a profile with.'
+          - 'k is the size of the smallest group of people who share the same combination.'
         complete_when: {event: gdpr.risk_assessed}
       - slug: protect
         title: Protect them
         kind: main
         minutes: 3
         briefing: >
-          Generalise or remove what makes people stand out, until every
-          combination is shared by at least five people.
+          An ethics board will ask who could still be recognised. Generalise or
+          remove what makes people stand out, until every combination is shared by
+          at least five people.
         hints:
-          - Try age bands and the first digits of the postcode first.
+          - 'Try age bands and the first digits of the postcode first.'
+          - 'Each change costs some detail; watch how much the data can still tell you.'
         complete_when:
           event: gdpr.k_anonymity_reached
           where: {k: {gte: 5}}
@@ -161,9 +179,10 @@ acts:
         minutes: 1
         briefing: >
           Add noise with differential privacy and slide ε. Watch privacy and
-          accuracy trade off against each other.
+          accuracy trade off, and decide what your consortium can live with.
         hints:
-          - Smaller ε means more noise and more privacy.
+          - 'Smaller ε means more noise and more privacy.'
+          - 'Every ε you spend counts against the dataset''s privacy budget.'
         complete_when: {event: gdpr.noise_applied}
 
   - slug: fl
@@ -175,34 +194,41 @@ acts:
         kind: main
         minutes: 5
         briefing: >
-          Train one model on all three hospitals' data, while every record stays
-          where it is. Only model updates travel.
+          Train one model on all three hospitals' data while every record stays
+          where it is: only model updates travel. In this demo the three hospitals
+          run on one server; in a real consortium each would run its own client.
         hints:
           - The training contract shows what each hospital has to supply.
           - Compare the federated line with "each hospital alone".
         complete_when:
           event: fl.training_finished
-          where: {sites: {gte: 3}}
+          where: {status: {eq: completed}, sites: {gte: 3}}
       - slug: add-site
         title: Add another site
         kind: side
         minutes: 2
         briefing: >
-          A fourth hospital wants to join. Add it and see whether the model gets
-          better.
+          A fourth hospital wants to join, with its own patients. Add it and see
+          whether the model gets better.
         hints:
-          - It is checked against the same training contract first.
-        complete_when: {event: fl.site_added}
+          - 'It is checked against the same training contract first.'
+          - 'Extra sites usually help most when each site alone has few patients.'
+        complete_when:
+          event: fl.site_added
+          where: {sites: {gte: 4}}
       - slug: split-by-lab
         title: Split by lab, not by patient
         kind: side
         minutes: 2
         briefing: >
-          What if one party held the lab results and another the questionnaires,
-          for the same mothers? Try vertical federated learning.
+          What if one party held the clinical measurements and another the lab
+          results, for the same mothers? Try vertical federated learning.
         hints:
-          - Patients are matched by keyed hashes; neither side sees the other's IDs.
-        complete_when: {event: fl.vertical_finished}
+          - 'Patients are matched by keyed hashes; neither side sees the other''s IDs.'
+          - 'Only patients that both parties have can be used for training.'
+        complete_when:
+          event: fl.vertical_finished
+          where: {matched: {gte: 1}}
       - slug: second-file
         title: Add a second file as another site
         kind: side
@@ -212,7 +238,8 @@ acts:
           Bring a second file of your own and add it as another site. See whether
           its columns fit the training contract.
         hints:
-          - Columns that were not standardised cannot be matched.
+          - 'Columns that were not standardised cannot be matched.'
+          - 'Standardise the second file first, the same way you did in Act 2.'
         complete_when: {event: fl.site_file_added}
 
   - slug: finale
@@ -224,10 +251,12 @@ acts:
         kind: main
         minutes: 2
         briefing: >
-          Everything you did is in one place: the FAIR score, the
-          standardisation, the protection and the model. Download it.
+          Everything you did is in one place: the FAIR score, the standardisation,
+          the protection and the model. Download it to show your consortium, or
+          your ethics board, what was done to the data.
         hints:
-          - The page prints to PDF; the ZIP has the machine-readable parts.
+          - 'The page prints to PDF; the ZIP has the machine-readable parts.'
+          - 'The processing record lists every operation, in order.'
         complete_when: {event: passport.downloaded}
       - slug: feedback
         title: Help us improve the tool
@@ -237,5 +266,6 @@ acts:
           Five minutes of your opinion shapes what we build next. Your answers
           are anonymous.
         hints:
-          - You can also open the questionnaire any time with "Give feedback".
+          - 'You can also open the questionnaire any time with "Give feedback".'
+          - 'There are no wrong answers; a frank "this was confusing" helps most.'
         complete_when: {event: feedback.submitted}
