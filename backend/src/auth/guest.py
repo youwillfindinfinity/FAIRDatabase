@@ -106,8 +106,11 @@ def active_guest_count(db) -> int:
         return sys.maxsize
 
 
-def guest_is_active(db, user_id) -> bool:
-    """True while the guest exists and has not expired. Fails closed."""
+def guest_is_active(db, user_id) -> bool | None:
+    """True while the guest exists and has not expired, False once it is gone.
+
+    None means the check could not be made (query error, after a rollback).
+    """
     try:
         with db.cursor() as cur:
             cur.execute(
@@ -117,7 +120,7 @@ def guest_is_active(db, user_id) -> bool:
             return cur.fetchone() is not None
     except Exception:  # noqa: BLE001
         db.rollback()
-        return False
+        return None
 
 
 def expired_guests(db, now=None) -> list[str]:

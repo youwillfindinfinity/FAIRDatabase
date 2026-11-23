@@ -22,6 +22,9 @@ from .mode import demo_mode, guest_accounts_enabled
 from .progress import board_state
 from .story import load_stories
 
+# Same tuple as roles_required in plugin.py; guests are denied any route that omits "guest".
+DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "guest")
+
 routes = Blueprint("pipeline_demo_routes", __name__)
 
 trace.add_listener(recorder.on_trace)
@@ -79,13 +82,13 @@ def start():
 
 
 @routes.get("/stories")
-@login_required()
+@login_required(*DEMO_ROLES)
 def stories():
     return _render_start(logged_in=True)
 
 
 @routes.post("/sessions")
-@login_required()
+@login_required(*DEMO_ROLES)
 def start_session():
     slug = (request.form.get("story") or "").strip()
     if slug not in load_stories():
@@ -103,7 +106,7 @@ def start_session():
 
 
 @routes.post("/sessions/end")
-@login_required()
+@login_required(*DEMO_ROLES)
 def end_session():
     session_id = session.pop("demo_session_id", None)
     if session_id is not None:
@@ -119,7 +122,7 @@ def end_session():
 
 
 @routes.post("/history/delete")
-@login_required()
+@login_required(*DEMO_ROLES)
 def delete_history():
     """Right to erasure: delete all of the user's demo sessions, their events and progress."""
     with g.db.cursor() as cur:
@@ -132,7 +135,7 @@ def delete_history():
 
 
 @routes.get("/board")
-@login_required()
+@login_required(*DEMO_ROLES)
 def board():
     ctx = _session_context()
     if ctx is None:
@@ -171,7 +174,7 @@ def board():
 
 
 @routes.get("/api/state")
-@login_required()
+@login_required(*DEMO_ROLES)
 def api_state():
     ctx = _session_context()
     if ctx is None:
@@ -201,7 +204,7 @@ def api_state():
 
 
 @routes.get("/api/events")
-@login_required()
+@login_required(*DEMO_ROLES)
 def api_events():
     ctx = _session_context()
     if ctx is None:

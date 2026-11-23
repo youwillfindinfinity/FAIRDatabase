@@ -25,6 +25,11 @@ def app(monkeypatch):
     def protected():
         return "ok"
 
+    @app.route("/guest-ok")
+    @decorators.login_required("guest", "curator")
+    def guest_ok():
+        return "ok"
+
     monkeypatch.setattr(decorators, "get_db", lambda: object())
     monkeypatch.setattr(decorators, "_load_role", lambda user_id: "guest")
     return app
@@ -39,14 +44,46 @@ def test_active_guest_passes(app, monkeypatch):
     monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
     client = app.test_client()
     _as_guest(client)
-    assert client.get("/protected").get_data(as_text=True) == "ok"
+    assert client.get("/guest-ok").get_data(as_text=True) == "ok"
+
+
+def test_guest_is_denied_a_bare_login_required_route(app, monkeypatch):
+    monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
+    client = app.test_client()
+    _as_guest(client)
+    assert client.get("/protected").status_code == 403
+
+
+def test_guest_passes_a_route_that_lists_guest(app, monkeypatch):
+    monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
+    client = app.test_client()
+    _as_guest(client)
+    resp = client.get("/guest-ok")
+    assert resp.status_code == 200 and resp.get_data(as_text=True) == "ok"
+
+
+def test_visualizer_still_passes_a_bare_route(app, monkeypatch):
+    monkeypatch.setattr(decorators, "_load_role", lambda user_id: "visualizer")
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user"] = "u1"
+    assert client.get("/protected").status_code == 200
+
+
+def test_unknown_guest_state_is_503_and_keeps_the_session(app, monkeypatch):
+    monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: None)
+    client = app.test_client()
+    _as_guest(client)
+    assert client.get("/guest-ok").status_code == 503
+    with client.session_transaction() as sess:
+        assert sess["user"] == "g1"
 
 
 def test_expired_or_purged_guest_is_signed_out(app, monkeypatch):
     monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: False)
     client = app.test_client()
     _as_guest(client)
-    resp = client.get("/protected")
+    resp = client.get("/guest-ok")
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/")
     with client.session_transaction() as sess:
         assert "user" not in sess
