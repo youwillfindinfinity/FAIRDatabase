@@ -1,0 +1,137 @@
+"""Temporary guest accounts for the hosted pipeline demo (design section 3.2).
+
+A guest is a real Supabase account with an address that can never receive mail
+(``.invalid``, RFC 2606), the ``guest`` role and an expiry time. Nobody ever sees
+its password; the session is the only way in. On expiry, every registered purge
+hook removes what the guest created, then the role row, the guest row and the
+Supabase account are deleted, all or nothing.
+"""
+from __future__ import annotations
+
+import logging
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from flask import g
+
+__all__ = [
+    "GUEST_EMAIL_DOMAIN",
+    "create_guest",
+    "guest_is_active",
+    "expired_guests",
+    "purge_guest",
+    "purge_expired_guests",
+    "register_purge_hook",
+    "is_guest",
+    "safe_next",
+]
+
+GUEST_EMAIL_DOMAIN = "guest.invalid"
+
+_log = logging.getLogger(__name__)
+_purge_hooks: list = []
+
+
+def register_purge_hook(fn) -> None:
+    """``fn(cur, user_id)`` deletes what ``user_id`` created; runs in the purge transaction."""
+    if fn not in _purge_hooks:
+        _purge_hooks.append(fn)
+
+
+def is_guest() -> bool:
+    return getattr(g, "role", None) == "guest"
+
+
+def safe_next(value, default="/demo/") -> str:
+    """Only same-site paths; anything else falls back to ``default``."""
+    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return default
+    return value
+
+
+def create_guest(auth_admin, db, ttl_hours, now=None):
+    """Create a guest account. Returns ``(user_id, email)``."""
+    email = f"guest-{uuid.uuid4().hex[:12]}@{GUEST_EMAIL_DOMAIN}"
+    resp = auth_admin.create_user(
+        {"email": email, "password": secrets.token_urlsafe(32), "email_confirm": True}
+    )
+    user_id = str(resp.user.id)
+    now = now or datetime.now(timezone.utc)
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                "INSERT INTO _fd.user_roles (user_id, role) VALUES (%s, 'guest') "
+                "ON CONFLICT (user_id) DO UPDATE SET role = 'guest'",
+                (user_id,),
+            )
+            cur.execute(
+                "INSERT INTO _fd.guest_accounts (user_id, expires_at) VALUES (%s, %s)",
+                (user_id, now + timedelta(hours=ttl_hours)),
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        auth_admin.delete_user(user_id)  # no account without its guest row
+        raise
+    return user_id, email
+
+
+def guest_is_active(db, user_id) -> bool:
+    """True while the guest exists and has not expired. Fails closed."""
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM _fd.guest_accounts WHERE user_id = %s AND expires_at > now()",
+                (user_id,),
+            )
+            return cur.fetchone() is not None
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return False
+
+
+def expired_guests(db, now=None) -> list[str]:
+    now = now or datetime.now(timezone.utc)
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT user_id FROM _fd.guest_accounts WHERE expires_at <= %s ORDER BY expires_at",
+            (now,),
+        )
+        return [str(r[0]) for r in cur.fetchall()]
+
+
+def _delete_account(auth_admin, user_id) -> None:
+    try:
+        auth_admin.delete_user(user_id)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "status", None) == 404 or "not found" in str(exc).lower():
+            return  # already gone: the purge can finish
+        raise
+
+
+def purge_guest(auth_admin, db, user_id) -> None:
+    """Delete everything of one guest. Commits only if the account is deleted too."""
+    try:
+        with db.cursor() as cur:
+            for hook in list(_purge_hooks):
+                hook(cur, user_id)
+            cur.execute("DELETE FROM _fd.user_roles WHERE user_id = %s", (user_id,))
+            cur.execute("DELETE FROM _fd.guest_accounts WHERE user_id = %s", (user_id,))
+        _delete_account(auth_admin, user_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def purge_expired_guests(auth_admin, db, now=None) -> int:
+    """Purge every expired guest; one failure does not stop the others."""
+    done = 0
+    for user_id in expired_guests(db, now):
+        try:
+            purge_guest(auth_admin, db, user_id)
+            done += 1
+        except Exception:  # noqa: BLE001
+            _log.exception("could not purge guest %s", user_id)
+    return done

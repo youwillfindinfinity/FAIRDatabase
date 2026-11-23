@@ -100,6 +100,12 @@ class Config:
     # Portal origin for CORS
     PORTAL_ORIGIN = os.getenv("PORTAL_ORIGIN", "http://localhost:3000")
 
+    # Temporary guest accounts (pipeline demo, hosted mode)
+    GUEST_ACCOUNTS = os.getenv("FAIRDB_GUEST_ACCOUNTS", "false").strip().lower() in (
+        "1", "true", "yes",
+    )
+    GUEST_TTL_HOURS = float(os.getenv("FAIRDB_GUEST_TTL_HOURS", "24"))
+
 
 class Supabase:
     """Supabase integration class.

@@ -2,6 +2,7 @@ from functools import wraps
 from flask import g, session, redirect, url_for, abort
 
 from config import get_db
+from .guest import guest_is_active
 
 
 DEFAULT_ROLE = "visualizer"
@@ -47,6 +48,11 @@ def login_required(*allowed_roles):
         def decorated_function(*args, **kwargs):
             if not session.get("user"):
                 return redirect(url_for("main_routes.index"))
+            if session.get("is_guest"):
+                db = get_db()
+                if db is None or not guest_is_active(db, session["user"]):
+                    session.clear()
+                    return redirect(url_for("main_routes.index"))
             g.user = session["user"]
             if "role" not in g:
                 g.role = _load_role(g.user)

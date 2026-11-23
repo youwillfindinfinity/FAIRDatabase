@@ -1,6 +1,8 @@
 """Authentication routes for login, logout, and registration."""
 
 from flask import (
+    abort,
+    current_app,
     session,
     request,
     render_template,
@@ -9,9 +11,9 @@ from flask import (
     Blueprint,
     url_for,
 )
-
-from config import limiter
+from config import get_db, limiter, supabase_extension
 from .form import LoginHandler, RegisterHandler
+from .guest import create_guest, safe_next
 
 routes = Blueprint("auth_routes", __name__)
 
@@ -136,3 +138,21 @@ def register():
 
     if request.method == "POST":
         return handle.handle_auth()
+
+
+@routes.route("/guest", methods=["POST"])
+@limiter.limit("5 per hour")
+def guest():
+    """Start a temporary guest account (hosted pipeline demo only)."""
+    if not current_app.config.get("GUEST_ACCOUNTS"):
+        abort(404)
+    user_id, email = create_guest(
+        supabase_extension.client.auth.admin,
+        get_db(),
+        current_app.config.get("GUEST_TTL_HOURS", 24),
+    )
+    session.clear()
+    session["user"] = user_id
+    session["email"] = email
+    session["is_guest"] = True
+    return redirect(safe_next(request.form.get("next"), default="/demo/"))
