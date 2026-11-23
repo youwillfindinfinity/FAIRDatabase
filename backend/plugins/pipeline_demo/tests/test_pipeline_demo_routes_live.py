@@ -83,6 +83,7 @@ def _cleanup_audit(app, user):
         db = get_db()
         with db.cursor() as cur:
             cur.execute("DELETE FROM _fd.plugin_audit WHERE actor = %s", (str(user.id),))
+            recorder.purge_owner(cur, str(user.id))
         db.commit()
 
 

@@ -9,6 +9,9 @@ from src.auth import decorators, routes as auth_routes
 
 @pytest.fixture
 def app(monkeypatch):
+    from config import limiter
+
+    monkeypatch.setattr(limiter, "enabled", False)
     app = Flask(__name__)
     app.secret_key = "test"
     app.config.update(TESTING=True, GUEST_ACCOUNTS=True, GUEST_TTL_HOURS=24, GUEST_MAX_ACTIVE=200)

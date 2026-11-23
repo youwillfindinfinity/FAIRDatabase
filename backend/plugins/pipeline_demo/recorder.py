@@ -31,6 +31,7 @@ __all__ = [
     "flush_events",
     "overlay_visible",
     "purge_owner",
+    "purge_guest_owner",
 ]
 
 _SESSIONS = "_fd.pipeline_demo_sessions"
@@ -299,6 +300,19 @@ def overlay_visible() -> bool:
     )
 
 
-def purge_owner(cur, user_id) -> None:
-    """Guest purge hook: progress and events go with their sessions (ON DELETE CASCADE)."""
+def purge_owner(cur, user_id, *, include_audit=False) -> None:
+    """Delete a user's demo data: progress and events go with their sessions (ON DELETE CASCADE).
+
+    A user's own erasure keeps the audit rows of that erasure; the guest purge also drops them.
+    """
     cur.execute("DELETE FROM _fd.pipeline_demo_sessions WHERE owner_id = %s", (user_id,))
+    if include_audit:
+        cur.execute(
+            "DELETE FROM _fd.plugin_audit WHERE actor = %s AND resource LIKE 'pipeline_demo_%%'",
+            (user_id,),
+        )
+
+
+def purge_guest_owner(cur, user_id) -> None:
+    """Guest purge hook: the guest's demo data and its audit rows."""
+    purge_owner(cur, user_id, include_audit=True)

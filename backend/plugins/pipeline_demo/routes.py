@@ -33,7 +33,7 @@ _mode_warned = False
 routes = Blueprint("pipeline_demo_routes", __name__)
 
 trace.add_listener(recorder.on_trace)
-guests.on_purge(recorder.purge_owner)
+guests.on_purge(recorder.purge_guest_owner)
 overlays.register("pipeline_demo/_overlay.html", recorder.overlay_visible)
 routes.after_app_request(recorder.flush_events)
 
@@ -140,11 +140,15 @@ def end_session():
 @login_required(*DEMO_ROLES)
 def delete_history():
     """Right to erasure: delete all of the user's demo sessions, their events and progress."""
-    with g.db.cursor() as cur:
-        recorder.purge_owner(cur, g.user)
-    audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
-                 after={"owner": str(g.user), "all": True})
-    g.db.commit()
+    try:
+        with g.db.cursor() as cur:
+            recorder.purge_owner(cur, g.user)
+        audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
+                     after={"owner": str(g.user), "all": True})
+        g.db.commit()
+    except Exception:
+        recorder._safe_rollback(g.db)
+        raise
     session.pop("demo_session_id", None)
     return redirect(url_for("pipeline_demo_routes.start"))
 

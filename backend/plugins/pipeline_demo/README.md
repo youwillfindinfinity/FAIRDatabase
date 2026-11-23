@@ -83,39 +83,20 @@ technical field that can hold data values in `data_fields`.
 Every signed-in role, including `guest`, can take the demo. Users only see their own demo sessions
 (no route takes a session id).
 
-Guests are signed-in users without admin or curator rights: they can open pages that only require
-a login (as a visualizer can), but cannot use routes limited to admins or curators, such as
-uploading data or creating federated-learning tasks. `roles_required` in plugin.py documents the
-audience; each route enforces its own roles. Before a public deployment, check which login-only
-routes your installed plugins expose to guests (for example, PBK study runs on versions before
-PR #28).
-
-## GDPR notes
-
-- Sessions, events and progress belong to their owner.
-- "Delete my demo history" (`POST /demo/history/delete`) erases them.
-- A guest's rows are removed by the guest purge hook.
-- The behind-the-scenes log may contain values derived from the user's own data. It is shown only
-  to its owner.
-
-## Settings
-
-Read through `kernel.env.get` and the app config. None of them is a core secret.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `FAIRDB_DEMO_MODE` | `local` | `hosted` or `local`; unset means `local`, unknown means `hosted` |
-| `FAIRDB_GUEST_ACCOUNTS` | `false` | allow one-click guest accounts |
-| `FAIRDB_GUEST_TTL_HOURS` | `24` | how long a guest account lives |
-| `FAIRDB_GUEST_MAX_ACTIVE` | `200` | most guest accounts that may exist at once |
-
-- A malformed `FAIRDB_GUEST_TTL_HOURS` or `FAIRDB_GUEST_MAX_ACTIVE` falls back to its default.
-- When `FAIRDB_GUEST_MAX_ACTIVE` active guests exist, the database is unavailable, or the guest
-  account cannot be created, `/auth/guest` answers 503 "The demo is full or unavailable right now".
-- Switch the plugin off with `FAIRDB_PLUGINS_DISABLED=pipeline_demo`.
+Guests are denied every route that does not list the `guest` role. A bare `login_required()` no
+longer lets them in. In this version that means guests can only use the demo pages (every demo
+route lists `guest`); the dashboard and other plugins' pages are closed to them. Guests are always
+kept in hosted mode, whatever `FAIRDB_DEMO_MODE` says. `roles_required` in plugin.py documents the
+audience; each route enforces its own roles.
 
 ## Hosted deployment notes
 
+- Set `FAIRDB_DEMO_MODE=hosted` whenever `FAIRDB_GUEST_ACCOUNTS=true`. Guests are kept in hosted
+  mode anyway, but the start page then shows the right mode, and the app logs a warning once if
+  the two settings disagree.
+- "503 full" responses also count against the per-IP limit, so a workshop behind one network
+  address gets about 5 new guests per hour per worker. A guest who returns keeps their account
+  (a second click on the guest button does not create another).
 - Rate limits: the limiter keeps its counts in memory, per worker process. No shared storage is
   configurable yet. `/auth/guest` allows 5 new guest accounts per hour per IP per worker, so with
   N workers the effective limit is about 5×N.
@@ -139,3 +120,7 @@ unavailable (local mode does not need them).
 With guest accounts on, the app starts the purge on its first request and then runs it every hour
 (see Hosted deployment notes). `flask purge-guests` purges now and exits with status 1 when it did
 not run (no database, or another worker was purging), which is useful for cron.
+
+The guest purge also removes the guest's demo audit rows (`pipeline_demo_*` resources in
+`_fd.plugin_audit`). A user's own "Delete my demo history" keeps the audit rows of that erasure,
+so the erasure itself stays accountable.

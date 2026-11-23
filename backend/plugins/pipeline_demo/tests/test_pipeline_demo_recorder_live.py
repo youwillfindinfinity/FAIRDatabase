@@ -85,6 +85,32 @@ def test_purge_removes_sessions_with_their_events_and_progress(db):
         assert cur.fetchone()[0] == 0
 
 
+def test_guest_purge_also_removes_the_demo_audit_rows(db):
+    from kernel import audit
+    from flask import g
+
+    g.db = db
+    audit.record("pipeline_demo_sessions", actor=OWNER, action="create", after={"x": 1})
+    audit.record("other_plugin_things", actor=OWNER, action="create", after={"x": 1})
+    db.commit()
+    sql = "SELECT count(*) FROM _fd.plugin_audit WHERE actor = %s AND resource = %s"
+    try:
+        with db.cursor() as cur:
+            recorder.purge_owner(cur, OWNER)  # a user's own erasure keeps the audit
+            cur.execute(sql, (OWNER, "pipeline_demo_sessions"))
+            assert cur.fetchone()[0] == 1
+            recorder.purge_guest_owner(cur, OWNER)
+            cur.execute(sql, (OWNER, "pipeline_demo_sessions"))
+            assert cur.fetchone()[0] == 0
+            cur.execute(sql, (OWNER, "other_plugin_things"))
+            assert cur.fetchone()[0] == 1
+    finally:
+        db.rollback()
+        with db.cursor() as cur:
+            cur.execute("DELETE FROM _fd.plugin_audit WHERE actor = %s", (OWNER,))
+        db.commit()
+
+
 def _ctx(app, user, role="user"):
     ctx = app.test_request_context("/")
     ctx.push()
