@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # quick one-time debug
+import math
 import os
 # print("DEBUG SUPABASE_URL =", os.getenv("SUPABASE_URL"))
 # print("DEBUG SUPABASE_KEY/ANON =", (os.getenv("SUPABASE_KEY") or os.getenv("SUPABASE_ANON_KEY") or "")[:15])
@@ -14,11 +15,12 @@ load_dotenv()
 
 
 def _env_number(name, default, cast):
-    """Numeric setting from the environment; malformed values use the default."""
+    """Numeric setting from the environment; malformed, non-finite or non-positive values use the default."""
     try:
-        return cast(os.getenv(name, default))
+        value = cast(os.getenv(name, default))
     except (TypeError, ValueError):
         return default
+    return value if math.isfinite(value) and value > 0 else default
 
 # import os
 

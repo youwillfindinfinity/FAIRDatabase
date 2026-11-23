@@ -80,7 +80,7 @@ def emit(
     data_fields: tuple | list | str = (),
     pillar: str | None = None,
 ) -> "TraceEvent | None":
-    """Report what just happened. Returns the event, or None with no listeners.
+    """Report what just happened. Returns the event, or None when there are no listeners or the call was malformed.
 
     Never raises; a malformed call is logged and dropped.
     """

@@ -6,6 +6,8 @@
 -- before that handover this file fails at boot with 'must be owner of type
 -- _fd.user_role' and guest accounts stay unavailable. Nothing else is affected.
 --
+-- The whole file runs in one transaction: if the ALTER TYPE fails, the table is not created either.
+--
 -- ADD VALUE inside a transaction is allowed on PostgreSQL 12+; the new value
 -- is not used in this file, so the same-transaction restriction does not apply.
 -- An enum value cannot be removed again; it is harmless when unused.

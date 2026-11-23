@@ -81,3 +81,20 @@ def test_missing_overlay_template_is_skipped_with_a_warning(caplog):
         html = _render_layout(app)
     assert "</body>" in html
     assert "t_missing.html" in caplog.text
+
+
+def test_overlay_template_with_a_syntax_error_is_skipped_with_a_warning(caplog):
+    from app import create_app
+
+    app = create_app()
+    app.config["TESTING"] = True
+    app.jinja_loader = ChoiceLoader(
+        [app.jinja_loader, DictLoader({"t_broken_tpl.html": "{% if %}"})]
+    )
+    overlays.register("t_broken_tpl.html", lambda: True)
+    with caplog.at_level(logging.WARNING):
+        html = _render_layout(app)
+        _render_layout(app)
+    assert "</body>" in html
+    assert caplog.text.count("t_broken_tpl.html") == 1
+    assert "TemplateSyntaxError" in caplog.text

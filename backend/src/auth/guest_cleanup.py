@@ -42,7 +42,10 @@ def run_purge_once(app, purge=None, admin=None) -> int | None:
         try:
             return purge(admin or supabase_extension.client.auth.admin, db)
         except Exception:
-            db.rollback()
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001 — never mask the purge's own error
+                app.logger.debug("rollback after a failed purge failed", exc_info=True)
             raise
         finally:
             try:
@@ -85,5 +88,9 @@ def install_purge_on_first_request(app, interval_s: float = 3600):
             return
         with started:
             if not state["done"]:
-                state["done"] = True
-                start_purge_thread(app, interval_s=interval_s)
+                try:
+                    start_purge_thread(app, interval_s=interval_s)
+                except Exception:  # noqa: BLE001 — never break the request; retry on the next one
+                    app.logger.exception("Could not start the guest purge thread")
+                else:
+                    state["done"] = True

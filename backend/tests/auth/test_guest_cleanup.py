@@ -111,3 +111,40 @@ def test_thread_repeats_until_stopped(monkeypatch):
     stop.set()
     t.join(timeout=2)
     assert not t.is_alive() and len(runs) >= 3
+
+
+def test_failed_thread_start_is_logged_and_retried(monkeypatch, caplog):
+    calls = []
+
+    def start(app, interval_s=3600):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("cannot start thread")
+
+    monkeypatch.setattr(guest_cleanup, "start_purge_thread", start)
+    app = Flask(__name__)
+    app.add_url_rule("/x", "x", lambda: "ok")
+    guest_cleanup.install_purge_on_first_request(app)
+    c = app.test_client()
+    with caplog.at_level("ERROR"):
+        assert c.get("/x").status_code == 200
+    assert "Could not start the guest purge thread" in caplog.text
+    assert c.get("/x").status_code == 200  # retried, now succeeds
+    assert c.get("/x").status_code == 200
+    assert calls == [1, 1]
+
+
+def test_failed_rollback_does_not_mask_the_purge_error(monkeypatch):
+    db = LockDB(got_lock=True)
+
+    def broken_rollback():
+        raise RuntimeError("connection closed")
+
+    db.rollback = broken_rollback
+    monkeypatch.setattr(guest_cleanup, "get_db", lambda: db)
+
+    def bad(admin, d):
+        raise ValueError("purge broke")
+
+    with pytest.raises(ValueError, match="purge broke"):
+        guest_cleanup.run_purge_once(Flask(__name__), purge=bad, admin=object())
