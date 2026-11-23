@@ -1,15 +1,205 @@
 """Routes of the pipeline demo plugin. See README.md."""
-from flask import Blueprint, render_template, session
+from __future__ import annotations
+
+from flask import (
+    Blueprint,
+    abort,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+
+from kernel import audit, guests, overlays, trace
+from kernel.auth import login_required
+from kernel.trace import PILLARS
+
+from . import recorder
+from .mode import demo_mode, guest_accounts_enabled
+from .progress import board_state
+from .story import load_stories
 
 routes = Blueprint("pipeline_demo_routes", __name__)
+
+trace.add_listener(recorder.on_trace)
+guests.on_purge(recorder.purge_owner)
+overlays.register("pipeline_demo/_overlay.html", recorder.overlay_visible)
+routes.after_app_request(recorder.flush_events)
+
+PILLAR_LABELS = {
+    "intake": "Data intake",
+    "standardisation": "Standardisation",
+    "fair": "FAIR",
+    "gdpr": "GDPR",
+    "fl": "Federated learning",
+    "finale": "All four",
+}
+
+
+def _session_context():
+    """(session row, story, completed slugs) for the current demo session, or None."""
+    session_id = session.get("demo_session_id")
+    if session_id is None:
+        return None
+    try:
+        row = recorder.load_session(g.db, session_id)
+    except (FileNotFoundError, PermissionError):
+        session.pop("demo_session_id", None)
+        return None
+    if row["ended_at"] is not None:
+        session.pop("demo_session_id", None)
+        return None
+    story = load_stories().get(row["story_slug"])
+    if story is None:
+        return None
+    return row, story, recorder.completed_missions(g.db, session_id)
+
+
+def _render_start(logged_in):
+    return render_template(
+        "pipeline_demo/start.html",
+        base_template="dashboard/layout.html" if logged_in else "auth/login_layout.html",
+        stories=sorted(load_stories().values(), key=lambda s: s.title),
+        logged_in=logged_in,
+        mode=demo_mode(),
+        guest_accounts=guest_accounts_enabled(),
+        active_session=session.get("demo_session_id") if logged_in else None,
+        pillar_labels=PILLAR_LABELS,
+        user_email=session.get("email", "") if logged_in else "",
+    )
 
 
 @routes.get("/")
 def start():
-    logged_in = bool(session.get("user"))
+    """Public start page. Signed-in users go to /stories, which checks their session and role."""
+    if session.get("user"):
+        return redirect(url_for("pipeline_demo_routes.stories"))
+    return _render_start(logged_in=False)
+
+
+@routes.get("/stories")
+@login_required()
+def stories():
+    return _render_start(logged_in=True)
+
+
+@routes.post("/sessions")
+@login_required()
+def start_session():
+    slug = (request.form.get("story") or "").strip()
+    if slug not in load_stories():
+        abort(400, description="Unknown story")
+    session_id = recorder.start_session(g.db, g.user, slug, demo_mode())
+    audit.record("pipeline_demo_sessions", actor=g.user, action="create",
+                 after={"id": session_id, "story": slug})
+    g.db.commit()
+    session["demo_session_id"] = session_id
+    return redirect(url_for("pipeline_demo_routes.board"))
+
+
+@routes.post("/sessions/end")
+@login_required()
+def end_session():
+    session_id = session.pop("demo_session_id", None)
+    if session_id is not None:
+        recorder.end_session(g.db, session_id, g.user)
+        audit.record("pipeline_demo_sessions", actor=g.user, action="update",
+                     after={"id": session_id, "ended": True})
+        g.db.commit()
+    return redirect(url_for("pipeline_demo_routes.start"))
+
+
+@routes.post("/history/delete")
+@login_required()
+def delete_history():
+    """Right to erasure: delete all of the user's demo sessions, their events and progress."""
+    with g.db.cursor() as cur:
+        recorder.purge_owner(cur, g.user)
+    audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
+                 after={"owner": str(g.user), "all": True})
+    g.db.commit()
+    session.pop("demo_session_id", None)
+    return redirect(url_for("pipeline_demo_routes.start"))
+
+
+@routes.get("/board")
+@login_required()
+def board():
+    ctx = _session_context()
+    if ctx is None:
+        return redirect(url_for("pipeline_demo_routes.start"))
+    row, story, completed = ctx
+    state = board_state(story, completed, row["mode"])
+    pillar = request.args.get("pillar")
+    if pillar not in PILLARS:
+        pillar = None
+    acts = []
+    for act in story.acts:
+        if pillar and act.pillar != pillar:
+            continue
+        unlocked = act.slug in state.unlocked_acts
+        missions = []
+        for m in act.missions:
+            if m.local_only and row["mode"] == "hosted":
+                continue
+            status = ("done" if m.slug in completed
+                      else "current" if m.slug == state.current_mission
+                      else "open" if unlocked else "locked")
+            missions.append({"m": m, "status": status})
+        acts.append({"act": act, "unlocked": unlocked, "missions": missions})
+    current = story.mission(state.current_mission) if state.current_mission else None
     return render_template(
-        "pipeline_demo/start.html",
-        base_template="dashboard/layout.html" if logged_in else "auth/login_layout.html",
-        stories=[],
-        logged_in=logged_in,
+        "pipeline_demo/board.html",
+        story=story,
+        state=state,
+        acts=acts,
+        current=current,
+        pillar=pillar,
+        pillars=PILLARS,
+        pillar_labels=PILLAR_LABELS,
+        user_email=session.get("email", ""),
     )
+
+
+@routes.get("/api/state")
+@login_required()
+def api_state():
+    ctx = _session_context()
+    if ctx is None:
+        return jsonify({"active": False})
+    row, story, completed = ctx
+    st = board_state(story, completed, row["mode"])
+    cur = story.mission(st.current_mission) if st.current_mission else None
+    return jsonify({
+        "active": True,
+        "story": {"slug": story.slug, "title": story.title},
+        "completed": sorted(st.completed),
+        "unlocked_acts": list(st.unlocked_acts),
+        "missions_done": st.missions_done,
+        "missions_total": st.missions_total,
+        "badges": st.badges,
+        "minutes_left_main": st.minutes_left_main,
+        "current": None if cur is None else {
+            "slug": cur.slug,
+            "title": cur.title,
+            "pillar": cur.pillar,
+            "pillar_label": PILLAR_LABELS[cur.pillar],
+            "briefing": cur.briefing,
+            "hints": list(cur.hints),
+            "act": story.act_of(cur.slug).title,
+        },
+    })
+
+
+@routes.get("/api/events")
+@login_required()
+def api_events():
+    ctx = _session_context()
+    if ctx is None:
+        return jsonify({"events": []})
+    row = ctx[0]
+    after = request.args.get("after", default=0, type=int)
+    return jsonify({"events": recorder.events_after(g.db, row["id"], after)})

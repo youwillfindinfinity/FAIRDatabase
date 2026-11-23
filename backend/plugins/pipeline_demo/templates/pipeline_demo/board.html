@@ -1,0 +1,64 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Pipeline demo · {{ story.title }}{% endblock %}
+{% block content %}
+{% include "pipeline_demo/_pillars.html" %}
+<style>
+  .pd-board { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+  .pd-act { border:1px solid #9aa3ad; border-radius:8px; background:#f6f8fa; padding:8px; }
+  .pd-act.locked { opacity:.55; }
+  .pd-act h3 { font-size:.95rem; margin:4px 0; }
+  .pd-m { background:#fff; border-radius:6px; padding:6px 8px; margin:6px 0; font-size:.85rem;
+          border:2px solid var(--pd-c); }
+  .pd-m.side { border-style:dashed; }
+  .pd-m.done { background:#dafbe1; }
+  .pd-m.current { box-shadow:0 0 0 3px #ffd33d; }
+  .pd-tag { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:#444; }
+  .pd-brief { border:1px solid #9aa3ad; border-radius:8px; background:#fffdf0; padding:10px 12px; margin:12px 0; }
+</style>
+<div class="pd">
+  <h1 style="font-size:1.4rem">{{ story.title }}</h1>
+  <p>{{ story.premise }}</p>
+  <p>
+    <strong>{{ state.missions_done }} of {{ state.missions_total }}</strong> missions ·
+    <strong>{{ state.badges }}</strong> badges ·
+    about <strong>{{ state.minutes_left_main|round|int }} min</strong> left on the main story
+  </p>
+  <p>
+    Show:
+    <a href="{{ url_for('pipeline_demo_routes.board') }}" class="pd-chip" style="--pd-c:#111">All</a>
+    {% for p in pillars %}
+      <a href="{{ url_for('pipeline_demo_routes.board', pillar=p) }}"
+         class="pd-chip pd-p-{{ p }}"{% if pillar == p %} aria-current="true"{% endif %}>{{ pillar_labels[p] }}</a>
+    {% endfor %}
+  </p>
+
+  {% if current %}
+    <div class="pd-brief" aria-live="polite">
+      <span class="pd-chip pd-p-{{ current.pillar }}">{{ pillar_labels[current.pillar] }}</span>
+      <strong class="ms-2">Briefing: {{ current.title }}</strong>
+      <p class="mb-0 mt-1">{{ current.briefing }}</p>
+    </div>
+  {% else %}
+    <div class="pd-brief">The main story is complete. Every mission stays open, so try it again with other settings.</div>
+  {% endif %}
+
+  <div class="pd-board">
+    {% for a in acts %}
+      <section class="pd-act pd-p-{{ a.act.pillar }}{% if not a.unlocked %} locked{% endif %}">
+        <h3>{% if not a.unlocked %}🔒 {% endif %}{{ a.act.title }}</h3>
+        <span class="pd-chip pd-p-{{ a.act.pillar }}">{{ pillar_labels[a.act.pillar] }}</span>
+        {% for item in a.missions %}
+          <div class="pd-m pd-p-{{ a.act.pillar }} {{ item.m.kind }} {{ item.status }}">
+            <span class="pd-tag">{{ item.m.kind }}{% if item.status == "current" %} · now{% endif %}</span><br>
+            {{ item.m.title }}{% if item.status == "done" %} ✓{% endif %}
+          </div>
+        {% endfor %}
+      </section>
+    {% endfor %}
+  </div>
+
+  <form method="post" action="{{ url_for('pipeline_demo_routes.end_session') }}" class="mt-4">{{ csrf_input() }}
+    <button type="submit" class="btn btn-secondary-custom">End this story</button>
+  </form>
+</div>
+{% endblock %}
