@@ -1,0 +1,197 @@
+"""Demo sessions, the behind-the-scenes log and mission completion.
+
+Trace events emitted during a request are buffered on ``g`` and written after
+the view has finished (``flush_events``, registered as an after-request hook),
+so recording an event never commits half of a feature's own transaction.
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from flask import g, has_request_context, request, session
+from psycopg2.extras import RealDictCursor
+
+from kernel.rbac import assert_owns
+
+from .catalogue import EVENTS, check_technical
+from .progress import newly_completed
+from .story import load_stories
+
+__all__ = [
+    "start_session",
+    "end_session",
+    "load_session",
+    "completed_missions",
+    "events_after",
+    "record_events",
+    "warn_if_off_catalogue",
+    "on_trace",
+    "flush_events",
+    "overlay_visible",
+    "purge_owner",
+]
+
+_SESSIONS = "_fd.pipeline_demo_sessions"
+_BUFFER = "_pipeline_demo_events"
+_log = logging.getLogger(__name__)
+
+
+def start_session(db, owner_id, story_slug, mode) -> int:
+    """End the owner's open session, if any, and start a new one."""
+    with db.cursor() as cur:
+        cur.execute(
+            "UPDATE _fd.pipeline_demo_sessions SET ended_at = now() "
+            "WHERE owner_id = %s AND ended_at IS NULL",
+            (owner_id,),
+        )
+        cur.execute(
+            "INSERT INTO _fd.pipeline_demo_sessions (owner_id, story_slug, mode) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            (owner_id, story_slug, mode),
+        )
+        session_id = cur.fetchone()[0]
+    db.commit()
+    return session_id
+
+
+def end_session(db, session_id, owner_id) -> None:
+    with db.cursor() as cur:
+        cur.execute(
+            "UPDATE _fd.pipeline_demo_sessions SET ended_at = now() "
+            "WHERE id = %s AND owner_id = %s AND ended_at IS NULL",
+            (session_id, owner_id),
+        )
+    db.commit()
+
+
+def load_session(db, session_id) -> dict:
+    """The session row. Raises FileNotFoundError / PermissionError (admins bypass)."""
+    with db.cursor() as cur:
+        assert_owns(cur, _SESSIONS, "id", session_id)
+    with db.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT id, owner_id, story_slug, mode, started_at, ended_at "
+            "FROM _fd.pipeline_demo_sessions WHERE id = %s",
+            (session_id,),
+        )
+        return dict(cur.fetchone())
+
+
+def completed_missions(db, session_id) -> set:
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT mission_slug FROM _fd.pipeline_demo_progress WHERE session_id = %s",
+            (session_id,),
+        )
+        return {r[0] for r in cur.fetchall()}
+
+
+def events_after(db, session_id, after_id=0, limit=100) -> list:
+    with db.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT id, event, pillar, plain, technical, created_at "
+            "FROM _fd.pipeline_demo_events WHERE session_id = %s AND id > %s "
+            "ORDER BY id LIMIT %s",
+            (session_id, after_id, limit),
+        )
+        rows = cur.fetchall()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return [dict(r) for r in rows]
+
+
+def warn_if_off_catalogue(ev) -> None:
+    """Log a catalogued event whose payload does not match the catalogue.
+
+    Events that are not in the catalogue are drawer-only and fine.
+    """
+    if ev.event not in EVENTS:
+        return
+    problems = check_technical(ev.event, ev.technical)
+    if problems:
+        _log.warning(
+            "trace event %s does not match the catalogue: %s", ev.event, "; ".join(problems)
+        )
+
+
+def record_events(db, session_id, owner_id, events) -> list:
+    """Store ``events`` for the owner's session; return the missions they complete."""
+    with db.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT story_slug, mode FROM _fd.pipeline_demo_sessions "
+            "WHERE id = %s AND owner_id = %s",
+            (session_id, owner_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return []
+    story = load_stories().get(row["story_slug"])
+    completed = completed_missions(db, session_id)
+    newly = []
+    with db.cursor() as cur:
+        for ev in events:
+            warn_if_off_catalogue(ev)
+            cur.execute(
+                "INSERT INTO _fd.pipeline_demo_events "
+                "(session_id, event, pillar, plain, technical, data_fields) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (session_id, ev.event, ev.pillar, ev.plain,
+                 json.dumps(ev.technical, default=str), list(ev.data_fields)),
+            )
+            if story is None:
+                continue
+            for slug in newly_completed(story, completed, ev.event, ev.technical, row["mode"]):
+                cur.execute(
+                    "INSERT INTO _fd.pipeline_demo_progress (session_id, mission_slug) "
+                    "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    (session_id, slug),
+                )
+                completed.add(slug)
+                newly.append(slug)
+    db.commit()
+    return newly
+
+
+def on_trace(ev) -> None:
+    """kernel.trace listener: keep the event if this request is in a demo session."""
+    if not has_request_context() or session.get("demo_session_id") is None:
+        return
+    buf = getattr(g, _BUFFER, None)
+    if buf is None:
+        buf = []
+        setattr(g, _BUFFER, buf)
+    buf.append(ev)
+
+
+def flush_events(response):
+    """After-request hook: write the buffered events of this request."""
+    buf = getattr(g, _BUFFER, None) if has_request_context() else None
+    if not buf:
+        return response
+    setattr(g, _BUFFER, [])
+    session_id = session.get("demo_session_id")
+    owner_id = getattr(g, "user", None)
+    db = getattr(g, "db", None)
+    if session_id is None or owner_id is None or db is None:
+        return response
+    try:
+        record_events(db, session_id, owner_id, buf)
+    except Exception:  # noqa: BLE001 — never break the page for the demo log
+        db.rollback()
+        _log.exception("could not record demo events for session %s", session_id)
+    return response
+
+
+def overlay_visible() -> bool:
+    """Briefing bar and drawer: inside a demo session, on every page except /demo."""
+    return (
+        has_request_context()
+        and session.get("demo_session_id") is not None
+        and not request.path.startswith("/demo")
+    )
+
+
+def purge_owner(cur, user_id) -> None:
+    """Guest purge hook: progress and events go with their sessions (ON DELETE CASCADE)."""
+    cur.execute("DELETE FROM _fd.pipeline_demo_sessions WHERE owner_id = %s", (user_id,))
