@@ -8,6 +8,16 @@ demo plugin) decide what to do with an event. With no listener registered,
 ``data_fields`` names the keys of ``technical`` that can hold data values (an
 example row, a hash before/after). ``TraceEvent.without_data()`` drops them,
 for anything that must never see data, such as the chat guide.
+
+Rules for callers and listeners:
+
+- ``plain`` is shown to the researcher and may be sent to the chat guide: it
+  must never contain data values (no names, IDs, example rows), only counts
+  and column-level facts.
+- ``data_fields`` filtering is by top-level key only: flag the whole key that
+  contains values.
+- Listeners run synchronously on the request thread: they must be fast (only
+  buffer or enqueue) and must not mutate the event they receive.
 """
 from __future__ import annotations
 
@@ -62,22 +72,39 @@ def clear_listeners() -> None:
     _listeners.clear()
 
 
-def emit(event, *, plain, technical=None, data_fields=(), pillar=None):
-    """Report what just happened. Returns the event, or None with no listeners."""
+def emit(
+    event: str,
+    *,
+    plain: str,
+    technical: dict | None = None,
+    data_fields: tuple | list | str = (),
+    pillar: str | None = None,
+) -> "TraceEvent | None":
+    """Report what just happened. Returns the event, or None with no listeners.
+
+    Never raises; a malformed call is logged and dropped.
+    """
     if not _listeners:
         return None
-    if pillar is not None and pillar not in PILLARS:
-        raise ValueError(f"unknown pillar {pillar!r}; expected one of {PILLARS}")
-    user = getattr(g, "user", None) if has_request_context() else None
-    ev = TraceEvent(
-        event=event,
-        plain=plain,
-        technical=dict(technical or {}),
-        data_fields=tuple(data_fields),
-        pillar=pillar,
-        user=str(user) if user is not None else None,
-        ts=time.time(),
-    )
+    try:
+        if pillar is not None and pillar not in PILLARS:
+            _log.warning("unknown trace pillar %r for %s; dropped", pillar, event)
+            pillar = None
+        if isinstance(data_fields, str):
+            data_fields = (data_fields,)
+        user = getattr(g, "user", None) if has_request_context() else None
+        ev = TraceEvent(
+            event=event,
+            plain=plain,
+            technical=dict(technical or {}),
+            data_fields=tuple(data_fields),
+            pillar=pillar,
+            user=str(user) if user is not None else None,
+            ts=time.time(),
+        )
+    except Exception:  # noqa: BLE001 — tracing must never break the feature
+        _log.exception("could not build trace event %s", event)
+        return None
     for fn in list(_listeners):
         try:
             fn(ev)
