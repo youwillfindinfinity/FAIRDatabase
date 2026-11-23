@@ -36,10 +36,11 @@ def login_required(*allowed_roles):
     """Protect a route by checking for a logged-in user (and optional role).
 
     Usage:
-        @login_required()                      -> any authenticated user except guests
+        @login_required()                      -> any authenticated user except testers
         @login_required("admin", "curator")    -> only listed roles; otherwise 403
 
-    Guests are denied every route that does not list ``"guest"``.
+    Testers (the role of guest accounts and promoted users) are denied every route that does
+    not list ``"tester"``.
 
     Unauthenticated callers are redirected to the landing page. Sets
     ``g.user`` (uuid) and ``g.role`` (str) for the duration of the request.
@@ -62,7 +63,7 @@ def login_required(*allowed_roles):
             g.user = session["user"]
             if "role" not in g:
                 g.role = _load_role(g.user)
-            if g.role == "guest" and "guest" not in allowed_roles:
+            if g.role == "tester" and "tester" not in allowed_roles:
                 abort(403)
             if allowed_roles and g.role not in allowed_roles:
                 abort(403)

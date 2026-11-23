@@ -24,8 +24,8 @@ from .mode import demo_mode, guest_accounts_enabled
 from .progress import board_state
 from .story import load_stories
 
-# Same tuple as roles_required in plugin.py; guests are denied any route that omits "guest".
-DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "guest")
+# Same tuple as roles_required in plugin.py; testers are denied any route that omits "tester".
+DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 
 _log = logging.getLogger(__name__)
 _mode_warned = False
@@ -107,7 +107,7 @@ def start_session():
     slug = (request.form.get("story") or "").strip()
     if slug not in load_stories():
         abort(400, description="Unknown story")
-    mode = "hosted" if guests.is_guest() else demo_mode()
+    mode = "hosted" if guests.is_guest_account() else demo_mode()
     try:
         session_id = recorder.start_session(g.db, g.user, slug, mode, commit=False)
         audit.record("pipeline_demo_sessions", actor=g.user, action="create",

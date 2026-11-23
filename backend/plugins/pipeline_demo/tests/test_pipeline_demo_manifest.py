@@ -14,7 +14,7 @@ def test_manifest():
     assert PLUGIN.url_prefix == "/demo"
     assert PLUGIN.table_prefix == "pipeline_demo_"
     assert PLUGIN.nav["path"] == ""  # sidebar link goes to /demo/
-    assert "guest" in PLUGIN.roles_required
+    assert "tester" in PLUGIN.roles_required
 
 
 def test_discovered_by_the_loader(monkeypatch):

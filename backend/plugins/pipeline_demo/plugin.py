@@ -10,8 +10,8 @@ PLUGIN = Plugin(
     blueprint=routes,
     sql_migrations=["sql/001_schema.sql"],
     required_packages=["yaml"],
-    # Every signed-in role, including temporary guests, can take the demo.
-    roles_required=("admin", "curator", "accessor", "visualizer", "guest"),
+    # Every signed-in role, including testers (temporary guest accounts), can take the demo.
+    roles_required=("admin", "curator", "accessor", "visualizer", "tester"),
     templates_dir="templates",
     nav={
         "label": "Pipeline demo: GDPR · FAIR · Standardisation · FL",

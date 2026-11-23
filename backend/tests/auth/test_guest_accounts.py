@@ -79,7 +79,7 @@ def test_create_guest_makes_an_undeliverable_confirmed_account():
     assert attrs["email"] == email and attrs["email_confirm"] is True
     assert len(attrs["password"]) >= 32
     sqls = [s for s, _ in db.statements]
-    assert any("_fd.user_roles" in s and "'guest'" in s for s in sqls)
+    assert any("_fd.user_roles" in s and "'tester'" in s for s in sqls)
     expires = [p for s, p in db.statements if "_fd.guest_accounts" in s][0][1]
     assert expires == NOW + timedelta(hours=24)
     assert db.commits == 1

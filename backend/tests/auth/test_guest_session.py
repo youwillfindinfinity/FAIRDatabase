@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from flask import Blueprint, Flask, session
 
-from src.auth import decorators, routes as auth_routes
+from src.auth import decorators, guest, routes as auth_routes
 
 
 @pytest.fixture
@@ -29,12 +29,12 @@ def app(monkeypatch):
         return "ok"
 
     @app.route("/guest-ok")
-    @decorators.login_required("guest", "curator")
+    @decorators.login_required("tester", "curator")
     def guest_ok():
         return "ok"
 
     monkeypatch.setattr(decorators, "get_db", lambda: object())
-    monkeypatch.setattr(decorators, "_load_role", lambda user_id: "guest")
+    monkeypatch.setattr(decorators, "_load_role", lambda user_id: "tester")
     return app
 
 
@@ -50,14 +50,14 @@ def test_active_guest_passes(app, monkeypatch):
     assert client.get("/guest-ok").get_data(as_text=True) == "ok"
 
 
-def test_guest_is_denied_a_bare_login_required_route(app, monkeypatch):
+def test_tester_guest_is_denied_a_bare_login_required_route(app, monkeypatch):
     monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
     client = app.test_client()
     _as_guest(client)
     assert client.get("/protected").status_code == 403
 
 
-def test_guest_passes_a_route_that_lists_guest(app, monkeypatch):
+def test_tester_guest_passes_a_route_that_lists_tester(app, monkeypatch):
     monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
     client = app.test_client()
     _as_guest(client)
@@ -197,3 +197,15 @@ def test_returning_active_guest_keeps_their_account(app, monkeypatch):
     assert made == []
     with client.session_transaction() as sess:
         assert sess["user"] == "g1"
+
+
+def test_role_and_account_helpers_are_separate(app, monkeypatch):
+    from flask import g
+
+    with app.test_request_context():
+        g.role = "tester"
+        assert guest.is_tester() and not guest.is_guest_account()
+        session["is_guest"] = True
+        assert guest.is_guest_account()
+        g.role = "visualizer"
+        assert not guest.is_tester()

@@ -1,4 +1,4 @@
-"""guest_schema.sql adds the guest role and the guest_accounts table."""
+"""guest_schema.sql adds the tester role and the guest_accounts table."""
 import pytest
 
 from app import _apply_schema, get_db
@@ -20,7 +20,7 @@ def test_guest_schema_applies_twice_and_creates_role_and_table(app):
                 "the app's database user cannot alter _fd.user_role, so guest_schema.sql "
                 "cannot apply here (fresh installs are fine)"
             )
-        cur.execute("SELECT 'guest' = ANY(enum_range(NULL::_fd.user_role)::text[])")
+        cur.execute("SELECT 'tester' = ANY(enum_range(NULL::_fd.user_role)::text[])")
         assert cur.fetchone()[0] is True
         cur.execute("SELECT to_regclass('_fd.guest_accounts') IS NOT NULL")
         assert cur.fetchone()[0] is True

@@ -15,13 +15,13 @@ def guest_app(app):
     _apply_schema(app, ["guest_schema.sql"])
     with app.app_context():
         cur = get_db().cursor()
-        cur.execute("SELECT 'guest' = ANY(enum_range(NULL::_fd.user_role)::text[])")
-        has_guest = cur.fetchone()[0]
+        cur.execute("SELECT 'tester' = ANY(enum_range(NULL::_fd.user_role)::text[])")
+        has_tester = cur.fetchone()[0]
         cur.close()
-    if not has_guest:
+    if not has_tester:
         pytest.skip(
             "this database predates the _fd ownership handover in scripts/bootstrap.sh, "
-            "so guest_schema.sql could not add the guest role (fresh installs are fine)"
+            "so guest_schema.sql could not add the tester role (fresh installs are fine)"
         )
     app.config["GUEST_ACCOUNTS"] = True
     yield app
@@ -46,7 +46,7 @@ def test_guest_signs_in_and_is_purged(guest_app):
             db = get_db()
             cur = db.cursor()
             cur.execute("SELECT role::text FROM _fd.user_roles WHERE user_id = %s", (user_id,))
-            assert cur.fetchone()[0] == "guest"
+            assert cur.fetchone()[0] == "tester"
             assert guest.guest_is_active(db, user_id) is True
             guest.purge_guest(supabase_extension.client.auth.admin, db, user_id)
             assert guest.guest_is_active(db, user_id) is False

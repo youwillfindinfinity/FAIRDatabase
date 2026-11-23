@@ -13,9 +13,9 @@ that keep working after the demo.
 - **Board** (`/demo/board`): progress, badges, minutes left, a filter per pillar.
 - **Briefing bar and drawer**: on every platform page during a demo session, the current mission
   and hints, and a "behind the scenes" log of what the platform just did.
-- **Guests** (hosted mode): a one-click temporary account, deleted with everything it created
-  after `FAIRDB_GUEST_TTL_HOURS`. Created by the core (`src/auth/guest.py`), because the plugin
-  may not hold the Supabase service key.
+- **Guest accounts** (hosted mode): a one-click temporary tester account, deleted with everything
+  it created after `FAIRDB_GUEST_TTL_HOURS`. Created by the core (`src/auth/guest.py`), because
+  the plugin may not hold the Supabase service key.
 
 ## Layout
 
@@ -80,13 +80,14 @@ technical field that can hold data values in `data_fields`.
 
 ## RBAC
 
-Every signed-in role, including `guest`, can take the demo. Users only see their own demo sessions
+Every signed-in role, including `tester`, can take the demo. Users only see their own demo sessions
 (no route takes a session id).
 
-Guests are denied every route that does not list the `guest` role. A bare `login_required()` no
-longer lets them in. In this version that means guests can only use the demo pages (every demo
-route lists `guest`); the dashboard and other plugins' pages are closed to them. Guests are always
-kept in hosted mode, whatever `FAIRDB_DEMO_MODE` says. `roles_required` in plugin.py documents the
+Guest accounts are temporary testers. Testers are refused every route that does not list
+`tester`. A bare `login_required()` no longer lets them in. In this version that means testers
+can only use the demo pages (every demo route lists `tester`); the dashboard and other plugins'
+pages are closed to them. Guest accounts are always kept in hosted mode, whatever
+`FAIRDB_DEMO_MODE` says. `roles_required` in plugin.py documents the
 audience; each route enforces its own roles.
 
 ## Hosted deployment notes

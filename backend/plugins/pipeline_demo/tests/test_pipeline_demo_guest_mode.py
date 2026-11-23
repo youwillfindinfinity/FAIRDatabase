@@ -32,7 +32,7 @@ def demo_app(monkeypatch):
     return app
 
 
-def _start(app, monkeypatch, role, mode_env):
+def _start(app, monkeypatch, role, mode_env, guest_account=False):
     modes = []
     monkeypatch.setenv("FAIRDB_DEMO_MODE", mode_env)
     monkeypatch.setattr(decorators, "_load_role", lambda uid: role)
@@ -43,14 +43,18 @@ def _start(app, monkeypatch, role, mode_env):
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["user"] = "u1"
-        sess["is_guest"] = role == "guest"
+        sess["is_guest"] = guest_account
     slug = next(iter(demo_routes.load_stories()))
     assert client.post("/demo/sessions", data={"story": slug}).status_code == 302
     return modes
 
 
-def test_guest_session_is_hosted_even_in_local_mode(demo_app, monkeypatch):
-    assert _start(demo_app, monkeypatch, "guest", "local") == ["hosted"]
+def test_guest_account_is_hosted_even_in_local_mode(demo_app, monkeypatch):
+    assert _start(demo_app, monkeypatch, "tester", "local", guest_account=True) == ["hosted"]
+
+
+def test_registered_tester_follows_the_configured_mode(demo_app, monkeypatch):
+    assert _start(demo_app, monkeypatch, "tester", "local") == ["local"]
 
 
 def test_regular_user_follows_the_configured_mode(demo_app, monkeypatch):
