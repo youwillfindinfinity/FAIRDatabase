@@ -636,6 +636,12 @@ services:
       FAIRDB_PLUGINS: ${FAIRDB_PLUGINS:-}
       FAIRDB_PLUGINS_DISABLED: ${FAIRDB_PLUGINS_DISABLED:-}
 
+      # Pipeline demo (see backend/plugins/pipeline_demo/README.md)
+      FAIRDB_DEMO_MODE: ${FAIRDB_DEMO_MODE:-local}
+      FAIRDB_GUEST_ACCOUNTS: ${FAIRDB_GUEST_ACCOUNTS:-false}
+      FAIRDB_GUEST_TTL_HOURS: ${FAIRDB_GUEST_TTL_HOURS:-24}
+      FAIRDB_GUEST_MAX_ACTIVE: ${FAIRDB_GUEST_MAX_ACTIVE:-200}
+
       # Federated learning service (running on host machine)
       FED_API_BASE: http://host.docker.internal:7070
 
