@@ -17,6 +17,7 @@ from . import (
     privacy,
     rbac,
     storage,
+    trace,
 )
 from .plugin import Plugin
 
@@ -32,5 +33,6 @@ __all__ = [
     "privacy",
     "rbac",
     "storage",
+    "trace",
     "Plugin",
 ]
