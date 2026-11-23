@@ -1,0 +1,43 @@
+"""The pipeline demo plugin is discovered, and its SQL respects its prefix."""
+from pathlib import Path
+
+from kernel.loader import _violates_table_prefix, discover_plugins
+from plugins.pipeline_demo import mode
+
+PLUGIN_DIR = Path(__file__).resolve().parents[1]
+
+
+def test_manifest():
+    from plugins.pipeline_demo.plugin import PLUGIN
+
+    assert PLUGIN.name == "pipeline_demo"
+    assert PLUGIN.url_prefix == "/demo"
+    assert PLUGIN.table_prefix == "pipeline_demo_"
+    assert PLUGIN.nav["path"] == ""  # sidebar link goes to /demo/
+    assert "guest" in PLUGIN.roles_required
+
+
+def test_discovered_by_the_loader():
+    names = [lp.manifest.name for lp in discover_plugins()]
+    assert "pipeline_demo" in names
+
+
+def test_sql_stays_inside_the_plugin_prefix():
+    for path in PLUGIN_DIR.glob("sql/*.sql"):
+        assert _violates_table_prefix(path.read_text(), "pipeline_demo_") is None, path
+
+
+def test_mode_defaults_to_local(monkeypatch):
+    monkeypatch.delenv("FAIRDB_DEMO_MODE", raising=False)
+    assert mode.demo_mode() == "local"
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "HOSTED")
+    assert mode.demo_mode() == "hosted"
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "nonsense")
+    assert mode.demo_mode() == "local"
+
+
+def test_guest_accounts_flag(monkeypatch):
+    monkeypatch.delenv("FAIRDB_GUEST_ACCOUNTS", raising=False)
+    assert mode.guest_accounts_enabled() is False
+    monkeypatch.setenv("FAIRDB_GUEST_ACCOUNTS", "true")
+    assert mode.guest_accounts_enabled() is True
