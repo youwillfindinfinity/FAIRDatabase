@@ -1,6 +1,11 @@
 -- Temporary guest accounts for the hosted pipeline demo
 -- (backend/src/auth/guest.py). Idempotent; applied at boot after rbac_schema.sql.
 --
+-- Needs the app's database user to own _fd.user_role. Fresh installs get that
+-- from the ownership handover in scripts/bootstrap.sh; on a database set up
+-- before that handover this file fails at boot with 'must be owner of type
+-- _fd.user_role' and guest accounts stay unavailable. Nothing else is affected.
+--
 -- ADD VALUE inside a transaction is allowed on PostgreSQL 12+; the new value
 -- is not used in this file, so the same-transaction restriction does not apply.
 -- An enum value cannot be removed again; it is harmless when unused.
