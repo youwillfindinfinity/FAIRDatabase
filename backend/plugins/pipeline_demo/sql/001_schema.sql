@@ -32,3 +32,6 @@ CREATE TABLE IF NOT EXISTS _fd.pipeline_demo_events (
 );
 CREATE INDEX IF NOT EXISTS pipeline_demo_events_session_idx
     ON _fd.pipeline_demo_events (session_id, id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pipeline_demo_sessions_one_open_idx
+    ON _fd.pipeline_demo_sessions (owner_id) WHERE ended_at IS NULL;

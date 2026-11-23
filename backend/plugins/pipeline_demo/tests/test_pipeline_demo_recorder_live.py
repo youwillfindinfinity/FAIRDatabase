@@ -71,3 +71,81 @@ def test_purge_removes_sessions_with_their_events_and_progress(db):
     with db.cursor() as cur:
         cur.execute("SELECT count(*) FROM _fd.pipeline_demo_events WHERE session_id = %s", (sid,))
         assert cur.fetchone()[0] == 0
+
+
+def _ctx(app, user, role="user"):
+    ctx = app.test_request_context("/")
+    ctx.push()
+    from flask import g
+
+    g.user, g.role = user, role
+    return ctx
+
+
+def test_same_completing_event_twice_completes_once(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    ev = TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 1})
+    assert recorder.record_events(db, sid, OWNER, [ev]) == ["load-data"]
+    assert recorder.record_events(db, sid, OWNER, [ev]) == []
+
+
+def test_unclean_payload_is_sanitised_and_does_not_drop_the_batch(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    bad = TraceEvent("some.drawer_only_event", "Odd.",
+                     {"x": float("nan"), ("a", 1): "v\u0000w"})
+    good = TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 1})
+    assert recorder.record_events(db, sid, OWNER, [bad, good]) == ["load-data"]
+    logged = recorder.events_after(db, sid, 0)
+    assert [e["event"] for e in logged] == ["some.drawer_only_event", "intake.dataset_loaded"]
+    assert logged[0]["technical"] == {"x": None, "('a', 1)": "vw"}
+
+
+def test_load_session_checks_ownership(app, db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    ctx = _ctx(app, OWNER)
+    try:
+        assert recorder.load_session(db, sid)["id"] == sid
+        with pytest.raises(FileNotFoundError):
+            recorder.load_session(db, -1)
+    finally:
+        ctx.pop()
+    ctx = _ctx(app, str(uuid.uuid4()))
+    try:
+        with pytest.raises(PermissionError):
+            recorder.load_session(db, sid)
+    finally:
+        ctx.pop()
+
+
+def test_end_session_by_another_owner_does_nothing(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    recorder.end_session(db, sid, str(uuid.uuid4()))
+    with db.cursor() as cur:
+        cur.execute("SELECT ended_at FROM _fd.pipeline_demo_sessions WHERE id = %s", (sid,))
+        assert cur.fetchone()[0] is None
+
+
+def test_acts_unlock_across_batches(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    act1 = [
+        TraceEvent("intake.dataset_loaded", "L.", {"rows": 1200}),
+        TraceEvent("intake.identifiers_reviewed", "R.", {"direct": 1}),
+        TraceEvent("intake.pseudonyms_viewed", "H.", {"example_before": "P-1"},
+                   data_fields=("example_before",)),
+    ]
+    assert recorder.record_events(db, sid, OWNER, act1[:1]) == ["load-data"]
+    mapped = TraceEvent("standardise.mapping_saved", "M.", {"mapped_columns": 4})
+    assert recorder.record_events(db, sid, OWNER, [mapped]) == []  # act 2 still locked
+    assert recorder.record_events(db, sid, OWNER, act1[1:]) == ["find-identifiers", "hashed-ids"]
+    assert recorder.record_events(db, sid, OWNER, [mapped]) == ["map-terms"]
+
+
+def test_unique_index_prevents_two_open_sessions(db):
+    import psycopg2
+
+    recorder.start_session(db, OWNER, "pfas", "local")
+    with pytest.raises(psycopg2.IntegrityError):
+        with db.cursor() as cur:
+            cur.execute("INSERT INTO _fd.pipeline_demo_sessions (owner_id, story_slug, mode) "
+                        "VALUES (%s, 'pfas', 'local')", (OWNER,))
+    db.rollback()

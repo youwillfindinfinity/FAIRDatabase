@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 from flask import g, has_request_context, request, session
 from psycopg2.extras import RealDictCursor
@@ -34,24 +35,58 @@ __all__ = [
 
 _SESSIONS = "_fd.pipeline_demo_sessions"
 _BUFFER = "_pipeline_demo_events"
+_MODES = ("hosted", "local")
+_MAX_EVENTS = 5000
+_MAX_TEXT = 2000
+_MAX_PLAIN = 1000
 _log = logging.getLogger(__name__)
+
+
+def _safe_rollback(db) -> None:
+    try:
+        db.rollback()
+    except Exception:  # noqa: BLE001 — a dropped connection must not become a 500
+        _log.debug("rollback failed", exc_info=True)
+
+
+def _json_safe(value, limit=_MAX_TEXT):
+    """A JSON-serialisable copy: no NaN/inf, no NUL, bounded strings, str keys."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        value = value.replace("\u0000", "")
+        return value[:limit] + "\u2026" if len(value) > limit else value
+    if isinstance(value, dict):
+        return {_json_safe(k if isinstance(k, str) else str(k), 200): _json_safe(v, limit) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(v, limit) for v in value]
+    return _json_safe(str(value), limit)
 
 
 def start_session(db, owner_id, story_slug, mode) -> int:
     """End the owner's open session, if any, and start a new one."""
-    with db.cursor() as cur:
-        cur.execute(
-            "UPDATE _fd.pipeline_demo_sessions SET ended_at = now() "
-            "WHERE owner_id = %s AND ended_at IS NULL",
-            (owner_id,),
-        )
-        cur.execute(
-            "INSERT INTO _fd.pipeline_demo_sessions (owner_id, story_slug, mode) "
-            "VALUES (%s, %s, %s) RETURNING id",
-            (owner_id, story_slug, mode),
-        )
-        session_id = cur.fetchone()[0]
-    db.commit()
+    if mode not in _MODES:
+        raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (str(owner_id),))
+            cur.execute(
+                "UPDATE _fd.pipeline_demo_sessions SET ended_at = now() "
+                "WHERE owner_id = %s AND ended_at IS NULL",
+                (owner_id,),
+            )
+            cur.execute(
+                "INSERT INTO _fd.pipeline_demo_sessions (owner_id, story_slug, mode) "
+                "VALUES (%s, %s, %s) RETURNING id",
+                (owner_id, story_slug, mode),
+            )
+            session_id = cur.fetchone()[0]
+        db.commit()
+    except Exception:
+        _safe_rollback(db)
+        raise
     return session_id
 
 
@@ -88,6 +123,11 @@ def completed_missions(db, session_id) -> set:
 
 
 def events_after(db, session_id, after_id=0, limit=100) -> list:
+    """Events of a session after ``after_id``.
+
+    Performs no access check: callers must call load_session first.
+    """
+    limit = max(1, min(int(limit), 200))
     with db.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT id, event, pillar, plain, technical, created_at "
@@ -106,13 +146,16 @@ def warn_if_off_catalogue(ev) -> None:
 
     Events that are not in the catalogue are drawer-only and fine.
     """
-    if ev.event not in EVENTS:
-        return
-    problems = check_technical(ev.event, ev.technical)
-    if problems:
-        _log.warning(
-            "trace event %s does not match the catalogue: %s", ev.event, "; ".join(problems)
-        )
+    try:
+        if ev.event not in EVENTS:
+            return
+        problems = check_technical(ev.event, ev.technical)
+        if problems:
+            _log.warning(
+                "trace event %s does not match the catalogue: %s", ev.event, "; ".join(problems)
+            )
+    except Exception:  # noqa: BLE001 — checking must never break recording
+        _log.debug("catalogue check failed", exc_info=True)
 
 
 def record_events(db, session_id, owner_id, events) -> list:
@@ -125,30 +168,53 @@ def record_events(db, session_id, owner_id, events) -> list:
         )
         row = cur.fetchone()
     if row is None:
+        _log.debug("demo session %s not found for its owner; events dropped", session_id)
         return []
     story = load_stories().get(row["story_slug"])
     completed = completed_missions(db, session_id)
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM _fd.pipeline_demo_events WHERE session_id = %s",
+            (session_id,),
+        )
+        stored = cur.fetchone()[0]
+    capped_logged = False
     newly = []
     with db.cursor() as cur:
         for ev in events:
             warn_if_off_catalogue(ev)
-            cur.execute(
-                "INSERT INTO _fd.pipeline_demo_events "
-                "(session_id, event, pillar, plain, technical, data_fields) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (session_id, ev.event, ev.pillar, ev.plain,
-                 json.dumps(ev.technical, default=str), list(ev.data_fields)),
-            )
+            if stored >= _MAX_EVENTS:
+                if not capped_logged:
+                    _log.warning("demo session %s hit the %d event cap", session_id, _MAX_EVENTS)
+                    capped_logged = True
+            else:
+                cur.execute("SAVEPOINT pd_ev")
+                try:
+                    cur.execute(
+                        "INSERT INTO _fd.pipeline_demo_events "
+                        "(session_id, event, pillar, plain, technical, data_fields) "
+                        "VALUES (%s, %s, %s, %s, %s, %s)",
+                        (session_id, _json_safe(ev.event, 200), ev.pillar,
+                         _json_safe(ev.plain, _MAX_PLAIN),
+                         json.dumps(_json_safe(ev.technical)),
+                         [str(f) for f in ev.data_fields]),
+                    )
+                    cur.execute("RELEASE SAVEPOINT pd_ev")
+                    stored += 1
+                except Exception:  # noqa: BLE001 — skip this event, keep the batch
+                    cur.execute("ROLLBACK TO SAVEPOINT pd_ev")
+                    _log.warning("skipped demo event %s", ev.event, exc_info=True)
             if story is None:
                 continue
             for slug in newly_completed(story, completed, ev.event, ev.technical, row["mode"]):
                 cur.execute(
                     "INSERT INTO _fd.pipeline_demo_progress (session_id, mission_slug) "
-                    "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    "VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING mission_slug",
                     (session_id, slug),
                 )
                 completed.add(slug)
-                newly.append(slug)
+                if cur.fetchone() is not None:
+                    newly.append(slug)
     db.commit()
     return newly
 
@@ -165,20 +231,29 @@ def on_trace(ev) -> None:
 
 
 def flush_events(response):
-    """After-request hook: write the buffered events of this request."""
+    """After-request hook: write the buffered events of this request.
+
+    Events of failed requests (status >= 400) are dropped: that work was rolled
+    back. Anything the view left uncommitted is rolled back first, so recording
+    never commits it.
+    """
     buf = getattr(g, _BUFFER, None) if has_request_context() else None
     if not buf:
         return response
     setattr(g, _BUFFER, [])
+    if getattr(response, "status_code", 200) >= 400:
+        _log.debug("dropping %d demo events of a failed request", len(buf))
+        return response
     session_id = session.get("demo_session_id")
     owner_id = getattr(g, "user", None)
     db = getattr(g, "db", None)
     if session_id is None or owner_id is None or db is None:
         return response
+    _safe_rollback(db)
     try:
         record_events(db, session_id, owner_id, buf)
     except Exception:  # noqa: BLE001 — never break the page for the demo log
-        db.rollback()
+        _safe_rollback(db)
         _log.exception("could not record demo events for session %s", session_id)
     return response
 
@@ -188,7 +263,8 @@ def overlay_visible() -> bool:
     return (
         has_request_context()
         and session.get("demo_session_id") is not None
-        and not request.path.startswith("/demo")
+        and request.path != "/demo"
+        and not request.path.startswith("/demo/")
     )
 
 
