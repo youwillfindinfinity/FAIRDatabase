@@ -29,46 +29,47 @@ def test_start_page_for_visitors_on_the_hosted_demo_offers_a_guest_account(app, 
 class TestSignedIn:
     def test_full_flow(self, app, logged_in_user):
         client, user = logged_in_user
-        resp = client.get("/demo/")
-        assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/stories")
-        assert "Start this story" in client.get("/demo/stories").get_data(as_text=True)
-        assert client.post("/demo/sessions", data={"story": "nope"}).status_code == 400
+        try:
+            resp = client.get("/demo/")
+            assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/stories")
+            assert "Start this story" in client.get("/demo/stories").get_data(as_text=True)
+            assert client.post("/demo/sessions", data={"story": "nope"}).status_code == 400
 
-        resp = client.post("/demo/sessions", data={"story": "pfas"})
-        assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/board")
+            resp = client.post("/demo/sessions", data={"story": "pfas"})
+            assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/board")
 
-        board = client.get("/demo/board").get_data(as_text=True)
-        assert "The spreadsheets arrive" in board and "Load the consortium data" in board
+            board = client.get("/demo/board").get_data(as_text=True)
+            assert "The spreadsheets arrive" in board and "Load the consortium data" in board
 
-        state = client.get("/demo/api/state").get_json()
-        assert state["active"] and state["unlocked_acts"] == ["intake"]
-        assert state["current"]["slug"] == "load-data"
+            state = client.get("/demo/api/state").get_json()
+            assert state["active"] and state["unlocked_acts"] == ["intake"]
+            assert state["current"]["slug"] == "load-data"
 
-        with client.session_transaction() as sess:
-            sid = sess["demo_session_id"]
-        with app.app_context():
-            recorder.record_events(get_db(), sid, str(user.id),
-                                   [TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 9})])
-        state = client.get("/demo/api/state").get_json()
-        assert "load-data" in state["completed"] and state["current"]["slug"] == "find-identifiers"
+            with client.session_transaction() as sess:
+                sid = sess["demo_session_id"]
+            with app.app_context():
+                recorder.record_events(get_db(), sid, str(user.id),
+                                       [TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 9})])
+            state = client.get("/demo/api/state").get_json()
+            assert "load-data" in state["completed"] and state["current"]["slug"] == "find-identifiers"
 
-        events = client.get("/demo/api/events?after=0").get_json()["events"]
-        assert events[0]["plain"] == "Loaded."
+            events = client.get("/demo/api/events?after=0").get_json()["events"]
+            assert events[0]["plain"] == "Loaded."
 
-        filtered = client.get("/demo/board?pillar=fair").get_data(as_text=True)
-        assert "Describe the dataset" in filtered and "Load the consortium data" not in filtered
+            filtered = client.get("/demo/board?pillar=fair").get_data(as_text=True)
+            assert "Describe the dataset" in filtered and "Load the consortium data" not in filtered
 
-        assert client.post("/demo/sessions/end").status_code == 302
-        assert client.get("/demo/api/state").get_json() == {"active": False}
+            assert client.post("/demo/sessions/end").status_code == 302
+            assert client.get("/demo/api/state").get_json() == {"active": False}
 
-        assert client.post("/demo/history/delete").status_code == 302
-        with app.app_context():
-            with get_db().cursor() as cur:
-                cur.execute("SELECT count(*) FROM _fd.pipeline_demo_sessions WHERE owner_id = %s",
-                            (str(user.id),))
-                assert cur.fetchone()[0] == 0
-        _cleanup_audit(app, user)
-
+            assert client.post("/demo/history/delete").status_code == 302
+            with app.app_context():
+                with get_db().cursor() as cur:
+                    cur.execute("SELECT count(*) FROM _fd.pipeline_demo_sessions WHERE owner_id = %s",
+                                (str(user.id),))
+                    assert cur.fetchone()[0] == 0
+        finally:
+            _cleanup_audit(app, user)
 
 def _one(app, sql, args=()):
     with app.app_context():
@@ -111,7 +112,6 @@ class TestEdges:
             with app.app_context():
                 foreign = recorder.start_session(get_db(), foreign_owner, "pfas", "local")
             with client.session_transaction() as sess:
-                own = sess["demo_session_id"]
                 sess["demo_session_id"] = foreign
             assert client.get("/demo/api/state").get_json() == {"active": False}
             with client.session_transaction() as sess:

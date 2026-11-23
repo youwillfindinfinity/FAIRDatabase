@@ -96,7 +96,7 @@ def start_session():
                      after={"id": session_id, "story": slug})
         g.db.commit()
     except Exception:
-        g.db.rollback()
+        recorder._safe_rollback(g.db)
         raise
     session["demo_session_id"] = session_id
     return redirect(url_for("pipeline_demo_routes.board"))
@@ -113,7 +113,7 @@ def end_session():
                              after={"id": session_id, "ended": True})
             g.db.commit()
         except Exception:
-            g.db.rollback()
+            recorder._safe_rollback(g.db)
             raise
     return redirect(url_for("pipeline_demo_routes.start"))
 

@@ -30,6 +30,7 @@ def test_sql_stays_inside_the_plugin_prefix():
 
 
 def test_mode_defaults_to_local(monkeypatch, caplog):
+    monkeypatch.setattr(mode, "_warned", set())
     monkeypatch.delenv("FAIRDB_DEMO_MODE", raising=False)
     assert mode.demo_mode() == "local"
     monkeypatch.setenv("FAIRDB_DEMO_MODE", "")
@@ -42,6 +43,19 @@ def test_mode_defaults_to_local(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert mode.demo_mode() == "hosted"
     assert "nonsense" in caplog.text
+
+
+def test_unknown_mode_warns_once_per_distinct_value(monkeypatch, caplog):
+    monkeypatch.setattr(mode, "_warned", set())
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "typo")
+    with caplog.at_level("WARNING"):
+        assert mode.demo_mode() == "hosted"
+        assert mode.demo_mode() == "hosted"
+    assert caplog.text.count("typo") == 1
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "other")
+    with caplog.at_level("WARNING"):
+        mode.demo_mode()
+    assert caplog.text.count("other") == 1
 
 
 def test_guest_accounts_flag(monkeypatch):

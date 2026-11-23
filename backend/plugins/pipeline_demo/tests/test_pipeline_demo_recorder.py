@@ -132,15 +132,13 @@ def test_flush_survives_record_failure(monkeypatch, caplog):
 
 def test_flush_survives_a_dead_connection(monkeypatch):
     calls = _flush_ctx(monkeypatch, rollback_raises=True, record_raises=True)
-    assert "record" in calls
+    assert calls == ["rollback", "record", "rollback"]
 
 
 # --- helpers -------------------------------------------------------------
 
 
 def test_json_safe_cleans_values():
-    import math
-
     safe = recorder._json_safe
     assert safe(float("nan")) is None
     assert safe(float("inf")) is None
@@ -150,7 +148,6 @@ def test_json_safe_cleans_values():
     assert len(long) == 2001 and long.endswith("…")
     assert safe({("a", 1): (1, 2), 3: {4}}) == {"('a', 1)": [1, 2], "3": [4]}
     assert safe(object()).startswith("<object")
-    assert not math.isnan(safe({"x": 1.0})["x"])
 
 
 def test_overlay_only_hidden_on_demo_paths():

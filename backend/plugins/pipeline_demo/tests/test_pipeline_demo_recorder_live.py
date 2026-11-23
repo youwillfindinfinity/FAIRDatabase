@@ -161,3 +161,22 @@ def test_unique_index_prevents_two_open_sessions(db):
             cur.execute("INSERT INTO _fd.pipeline_demo_sessions (owner_id, story_slug, mode) "
                         "VALUES (%s, 'pfas', 'local')", (OWNER,))
     db.rollback()
+
+
+def test_an_event_whose_insert_fails_is_skipped_and_the_batch_continues(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    bad = TraceEvent("intake.dataset_loaded", None, {"rows": 1})  # plain is NOT NULL
+    good = TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 1})
+    assert recorder.record_events(db, sid, OWNER, [bad, good]) == ["load-data"]
+    logged = recorder.events_after(db, sid, 0)
+    assert [e["plain"] for e in logged] == ["Loaded."]
+
+
+def test_event_cap_stops_storing_but_missions_still_complete(db, monkeypatch):
+    monkeypatch.setattr(recorder, "_MAX_EVENTS", 1)
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    first = TraceEvent("some.drawer_only_event", "One.", {"i": 1})
+    second = TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 1})
+    assert recorder.record_events(db, sid, OWNER, [first, second]) == ["load-data"]
+    assert [e["plain"] for e in recorder.events_after(db, sid, 0)] == ["One."]
+    assert recorder.completed_missions(db, sid) == {"load-data"}

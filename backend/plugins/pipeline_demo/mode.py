@@ -12,6 +12,7 @@ from kernel.env import get as env_get
 
 MODES = ("hosted", "local")
 _log = logging.getLogger(__name__)
+_warned: set = set()
 
 
 def demo_mode() -> str:
@@ -21,7 +22,9 @@ def demo_mode() -> str:
     value = raw.strip().lower()
     if value in MODES:
         return value
-    _log.warning("Unknown FAIRDB_DEMO_MODE %r; using 'hosted'", raw)
+    if value not in _warned:
+        _warned.add(value)
+        _log.warning("Unknown FAIRDB_DEMO_MODE %r; using 'hosted'", raw)
     return "hosted"
 
 
