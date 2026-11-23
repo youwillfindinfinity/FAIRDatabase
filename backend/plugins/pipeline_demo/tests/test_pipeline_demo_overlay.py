@@ -25,3 +25,9 @@ def test_no_overlay_outside_a_session():
     app = create_app()
     app.config["TESTING"] = True
     assert 'id="pd-overlay"' not in render(app, "/dashboard/", False)
+
+
+def test_no_overlay_on_the_board_even_inside_a_session():
+    app = create_app()
+    app.config["TESTING"] = True
+    assert 'id="pd-overlay"' not in render(app, "/demo/board", True)

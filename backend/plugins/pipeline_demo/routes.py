@@ -207,5 +207,8 @@ def api_events():
     if ctx is None:
         return jsonify({"events": []})
     row = ctx[0]
+    latest = request.args.get("latest", type=int)
+    if latest is not None:
+        return jsonify({"events": recorder.events_latest(g.db, row["id"], latest)})
     after = request.args.get("after", default=0, type=int)
     return jsonify({"events": recorder.events_after(g.db, row["id"], after)})

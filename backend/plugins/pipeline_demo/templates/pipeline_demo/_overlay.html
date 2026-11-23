@@ -4,21 +4,29 @@
   #pd-overlay { position:fixed; left:0; right:0; bottom:0; z-index:1040; background:#fff; color:#111;
                 border-top:3px solid var(--pd-c, #1E5B5E); box-shadow:0 -2px 8px rgba(0,0,0,.15);
                 padding:8px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:.9rem; }
-  #pd-overlay .pd-brief-text { flex:1 1 320px; min-width:0; }
+  #pd-overlay .pd-brief-text { flex:1 1 320px; min-width:0; max-height:4.5em; overflow:auto; }
   #pd-overlay button, #pd-overlay a.pd-btn { border:1px solid #1E5B5E; background:#fff; color:#1E5B5E;
                 border-radius:6px; padding:3px 10px; text-decoration:none; }
+  #pd-overlay button:focus-visible, #pd-overlay a.pd-btn:focus-visible { outline:2px solid #0b5cad; outline-offset:2px; }
   #pd-drawer { position:fixed; top:0; right:0; bottom:0; width:min(440px, 100vw); z-index:1050;
                background:#0d1117; color:#e6edf3; padding:14px; overflow-y:auto; transform:translateX(100%);
-               transition:transform .2s ease; font-size:.85rem; }
-  #pd-drawer.open { transform:none; }
+               visibility:hidden; transition:transform .2s ease, visibility 0s linear .2s; font-size:.85rem; }
+  #pd-drawer.open { transform:none; visibility:visible; transition-delay:0s; }
   #pd-drawer h2 { font-size:1rem; color:#ffd33d; }
+  #pd-drawer button { float:right; background:#21262d; color:#e6edf3; border:1px solid #8b949e;
+                border-radius:6px; padding:3px 10px; }
+  #pd-drawer button:focus-visible { outline:2px solid #ffd33d; outline-offset:2px; }
   #pd-drawer .pd-ev { border-bottom:1px solid #30363d; padding:8px 0; }
   #pd-drawer .pd-ev p { margin:0 0 4px; color:#fff; }
   #pd-drawer details summary { cursor:pointer; color:#9be9a8; }
-  #pd-drawer pre { white-space:pre-wrap; color:#9be9a8; background:#161b22; padding:6px; border-radius:4px; }
+  #pd-drawer pre { white-space:pre-wrap; overflow-wrap:anywhere; color:#9be9a8; background:#161b22;
+                padding:6px; border-radius:4px; }
   #pd-toast { position:fixed; bottom:70px; left:50%; transform:translateX(-50%); z-index:1060;
-              background:#1a7f37; color:#fff; padding:8px 16px; border-radius:8px; display:none; }
-  body { padding-bottom:64px; }
+              background:#1a7f37; color:#fff; padding:8px 16px; border-radius:8px;
+              opacity:0; pointer-events:none; transition:opacity .2s ease; }
+  #pd-toast.show { opacity:1; }
+  body.pd-active { padding-bottom:64px; }
+  @media (prefers-reduced-motion: reduce) { #pd-drawer, #pd-toast { transition:none; } }
 </style>
 
 <div id="pd-overlay" class="pd" role="region" aria-label="Demo briefing">
@@ -26,7 +34,7 @@
   <div class="pd-brief-text">
     <strong id="pd-title">Loading your mission…</strong>
     <span id="pd-briefing"></span>
-    <span id="pd-hint" style="display:block;color:#444"></span>
+    <span id="pd-hint" aria-live="polite" style="display:block;color:#444"></span>
   </div>
   <span id="pd-progress"></span>
   <button type="button" id="pd-hint-btn">Hint</button>
@@ -34,8 +42,8 @@
   <button type="button" id="pd-drawer-btn" aria-expanded="false" aria-controls="pd-drawer">Behind the scenes</button>
 </div>
 
-<aside id="pd-drawer" aria-label="Behind the scenes">
-  <button type="button" id="pd-drawer-close" style="float:right">Close</button>
+<aside id="pd-drawer" aria-label="Behind the scenes" inert>
+  <button type="button" id="pd-drawer-close">Close</button>
   <h2>Behind the scenes</h2>
   <p style="color:#c9d1d9">What the platform just did, newest first.</p>
   <div id="pd-events"></div>
@@ -44,77 +52,204 @@
 
 <script>
 (function () {
-  var overlay = document.getElementById("pd-overlay");
-  var drawer = document.getElementById("pd-drawer");
-  var drawerBtn = document.getElementById("pd-drawer-btn");
-  var hints = [], hintIndex = 0, lastEventId = 0, completed = null;
+  var STATE_MS = 10000, EVENTS_MS = 3000, MAX_MS = 60000, MAX_ITEMS = 200;
+  function el(id) { return document.getElementById(id); }
+  var overlay = el("pd-overlay"), drawer = el("pd-drawer"), drawerBtn = el("pd-drawer-btn");
+  var closeBtn = el("pd-drawer-close"), toastEl = el("pd-toast"), list = el("pd-events");
+  var hints = [], hintIndex = 0, hintSlug = null, lastEventId = 0, eventsLoaded = false;
+  var stopped = false, loaded = false, badReplies = 0, titles = {}, memSeen = {};
+  var stateDelay = STATE_MS, eventsDelay = EVENTS_MS;
+  var stateTimer = null, eventsTimer = null, toastTimer = null, stateBusy = false, eventsBusy = false;
 
-  function text(id, value) { document.getElementById(id).textContent = value || ""; }
+  function text(id, value) { el(id).textContent = value || ""; }
+  function isOpen() { return drawer.classList.contains("open"); }
+
+  function layout() {
+    var sb = document.getElementById("sidebar");
+    overlay.style.left = (sb && sb.offsetWidth ? sb.offsetWidth : 0) + "px";
+    document.body.style.paddingBottom = stopped ? "0px" : overlay.offsetHeight + "px";
+  }
+
+  function readSeen(key) {
+    try { var v = sessionStorage.getItem(key); if (v !== null) return JSON.parse(v); } catch (e) {}
+    return memSeen[key] || null;
+  }
+  function writeSeen(key, slugs) {
+    memSeen[key] = slugs;
+    try { sessionStorage.setItem(key, JSON.stringify(slugs)); } catch (e) {}
+  }
 
   function toast(message) {
-    var t = document.getElementById("pd-toast");
-    t.textContent = message; t.style.display = "block";
-    setTimeout(function () { t.style.display = "none"; }, 4000);
+    clearTimeout(toastTimer);
+    toastEl.textContent = message;
+    toastEl.classList.add("show");
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("show");
+      toastEl.textContent = "";
+    }, 4000);
+  }
+
+  function checkToast(s) {
+    var key = "pd-seen-" + (s.story && s.story.slug), now = s.completed || [];
+    var seen = readSeen(key);
+    if (!Array.isArray(seen) || seen.some(function (slug) { return now.indexOf(slug) === -1; })) {
+      writeSeen(key, now);
+      return;
+    }
+    var fresh = now.filter(function (slug) { return seen.indexOf(slug) === -1; });
+    if (!fresh.length) return;
+    writeSeen(key, now);
+    toast("Mission complete ✓: " +
+      (titles[fresh[0]] || (fresh.length === 1 ? "1 mission" : fresh.length + " missions")));
+  }
+
+  function getJson(url) {
+    return fetch(url, { credentials: "same-origin" }).then(function (r) {
+      var type = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
+      var err;
+      if (!r.ok) { err = new Error("http"); err.kind = "http"; throw err; }
+      if (type.indexOf("application/json") === -1) { err = new Error("format"); err.kind = "format"; throw err; }
+      return r.json();
+    });
+  }
+
+  function scheduleState() {
+    clearTimeout(stateTimer);
+    if (!stopped && !document.hidden) stateTimer = setTimeout(refreshState, stateDelay);
+  }
+  function scheduleEvents() {
+    clearTimeout(eventsTimer);
+    if (!stopped && !document.hidden && isOpen()) eventsTimer = setTimeout(refreshEvents, eventsDelay);
+  }
+
+  function deactivate() {
+    stopped = true;
+    clearTimeout(stateTimer); clearTimeout(eventsTimer);
+    setDrawer(false, false);
+    overlay.style.display = "none";
+    document.body.classList.remove("pd-active");
+    layout();
+  }
+  function activate() {
+    if (!stopped) return;
+    stopped = false;
+    overlay.style.display = "";
+    document.body.classList.add("pd-active");
+  }
+
+  function showCurrent(cur) {
+    var chip = el("pd-pillar");
+    if (!cur) {
+      hints = []; hintIndex = 0; hintSlug = null;
+      text("pd-hint", "");
+      chip.className = "pd-chip"; chip.textContent = "Demo";
+      overlay.style.removeProperty("--pd-c");
+      text("pd-title", "Main story complete"); text("pd-briefing", "");
+      return;
+    }
+    titles[cur.slug] = cur.title;
+    chip.className = "pd-chip pd-p-" + cur.pillar;
+    chip.textContent = cur.pillar_label;
+    overlay.style.setProperty("--pd-c", "var(--pd-" + cur.pillar + ")");
+    text("pd-title", cur.act + " · " + cur.title + ": ");
+    text("pd-briefing", cur.briefing);
+    if (hintSlug !== cur.slug) { hintSlug = cur.slug; hintIndex = 0; text("pd-hint", ""); }
+    hints = (cur.hints || []).slice();
+  }
+
+  function applyState(s) {
+    badReplies = 0; stateDelay = STATE_MS; loaded = true;
+    if (!s.active) { deactivate(); return; }
+    activate();
+    checkToast(s);
+    text("pd-progress", s.missions_done + "/" + s.missions_total + " missions · " + s.badges + " badges");
+    showCurrent(s.current);
+    layout();
   }
 
   function refreshState() {
-    fetch("/demo/api/state", { credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
-      .then(function (s) {
-        if (!s.active) { overlay.style.display = "none"; return; }
-        if (completed !== null) {
-          s.completed.forEach(function (slug) {
-            if (completed.indexOf(slug) === -1) toast("Mission complete ✓");
-          });
-        }
-        completed = s.completed;
-        text("pd-progress", s.missions_done + "/" + s.missions_total + " missions · " + s.badges + " badges");
-        if (!s.current) { text("pd-title", "Main story complete"); text("pd-briefing", ""); return; }
-        var chip = document.getElementById("pd-pillar");
-        chip.className = "pd-chip pd-p-" + s.current.pillar;
-        chip.textContent = s.current.pillar_label;
-        overlay.style.setProperty("--pd-c", "var(--pd-" + s.current.pillar + ")");
-        text("pd-title", s.current.act + " · " + s.current.title + ": ");
-        text("pd-briefing", s.current.briefing);
-        if (hints.join() !== s.current.hints.join()) { hints = s.current.hints; hintIndex = 0; text("pd-hint", ""); }
+    if (stateBusy) return;
+    stateBusy = true;
+    getJson("/demo/api/state")
+      .then(applyState)
+      .catch(function (e) {
+        stateDelay = Math.min(stateDelay * 2, MAX_MS);
+        if (e && e.kind === "format" && ++badReplies >= 2) { deactivate(); return; }
+        if (!loaded) text("pd-title", "The demo can't be reached right now.");
       })
-      .catch(function () {});
+      .then(function () { stateBusy = false; scheduleState(); });
+  }
+
+  function addEvent(ev) {
+    var item = document.createElement("div"); item.className = "pd-ev";
+    var p = document.createElement("p"); p.textContent = ev.plain; item.appendChild(p);
+    var d = document.createElement("details");
+    var s = document.createElement("summary"); s.textContent = ev.event; d.appendChild(s);
+    var pre = document.createElement("pre"); pre.textContent = JSON.stringify(ev.technical, null, 2);
+    d.appendChild(pre); item.appendChild(d);
+    list.insertBefore(item, list.firstChild);
+    while (list.children.length > MAX_ITEMS) list.removeChild(list.lastChild);
   }
 
   function refreshEvents() {
-    fetch("/demo/api/events?after=" + lastEventId, { credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
+    if (eventsBusy || stopped) return;
+    eventsBusy = true;
+    var url = eventsLoaded ? "/demo/api/events?after=" + lastEventId : "/demo/api/events?latest=50";
+    getJson(url)
       .then(function (data) {
-        var list = document.getElementById("pd-events");
-        data.events.forEach(function (ev) {
-          lastEventId = Math.max(lastEventId, ev.id);
-          var item = document.createElement("div"); item.className = "pd-ev";
-          var p = document.createElement("p"); p.textContent = ev.plain; item.appendChild(p);
-          var d = document.createElement("details");
-          var s = document.createElement("summary"); s.textContent = ev.event; d.appendChild(s);
-          var pre = document.createElement("pre"); pre.textContent = JSON.stringify(ev.technical, null, 2);
-          d.appendChild(pre); item.appendChild(d);
-          list.insertBefore(item, list.firstChild);
+        (data.events || []).forEach(function (ev) {
+          if (ev.id <= lastEventId) return;
+          lastEventId = ev.id;
+          addEvent(ev);
         });
+        eventsLoaded = true; eventsDelay = EVENTS_MS;
       })
-      .catch(function () {});
+      .catch(function () { eventsDelay = Math.min(eventsDelay * 2, MAX_MS); })
+      .then(function () { eventsBusy = false; scheduleEvents(); });
   }
 
-  document.getElementById("pd-hint-btn").addEventListener("click", function () {
-    if (!hints.length) { text("pd-hint", "No hints for this mission."); return; }
-    text("pd-hint", "Hint: " + hints[Math.min(hintIndex, hints.length - 1)]);
-    hintIndex += 1;
-  });
-  function setDrawer(open) {
+  function setDrawer(open, returnFocus) {
     drawer.classList.toggle("open", open);
     drawerBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) refreshEvents();
+    if (open) {
+      drawer.removeAttribute("inert");
+      closeBtn.focus();
+      refreshEvents();
+    } else {
+      drawer.setAttribute("inert", "");
+      clearTimeout(eventsTimer);
+      if (returnFocus) drawerBtn.focus();
+    }
   }
-  drawerBtn.addEventListener("click", function () { setDrawer(!drawer.classList.contains("open")); });
-  document.getElementById("pd-drawer-close").addEventListener("click", function () { setDrawer(false); });
 
+  el("pd-hint-btn").addEventListener("click", function () {
+    if (!hints.length) { text("pd-hint", "No hints for this mission."); return; }
+    var i = Math.min(hintIndex, hints.length - 1);
+    text("pd-hint", "Hint " + (i + 1) + " of " + hints.length + ": " + hints[i]);
+    hintIndex = Math.min(hintIndex + 1, hints.length - 1);
+  });
+  drawerBtn.addEventListener("click", function () {
+    var open = !isOpen();
+    setDrawer(open, !open);
+  });
+  closeBtn.addEventListener("click", function () { setDrawer(false, true); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && isOpen()) setDrawer(false, true);
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { clearTimeout(stateTimer); clearTimeout(eventsTimer); return; }
+    refreshState();
+    if (isOpen()) refreshEvents();
+  });
+
+  document.body.classList.add("pd-active");
+  if (typeof ResizeObserver !== "undefined") {
+    var ro = new ResizeObserver(layout);
+    ro.observe(overlay);
+    var sidebar = document.getElementById("sidebar");
+    if (sidebar) ro.observe(sidebar);
+  }
+  layout();
   refreshState();
-  setInterval(refreshState, 5000);
-  setInterval(function () { if (drawer.classList.contains("open")) refreshEvents(); }, 3000);
 })();
 </script>

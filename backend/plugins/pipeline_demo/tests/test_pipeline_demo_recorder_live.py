@@ -44,6 +44,18 @@ def test_events_complete_missions_in_story_order(db):
     assert recorder.events_after(db, sid, logged[-1]["id"]) == []
 
 
+def test_events_latest_returns_the_newest_in_ascending_order(db):
+    sid = recorder.start_session(db, OWNER, "pfas", "local")
+    events = [TraceEvent("some.drawer_only_event", f"Step {i}.", {"i": i}) for i in range(5)]
+    recorder.record_events(db, sid, OWNER, events)
+    everything = recorder.events_after(db, sid, 0)
+    newest = recorder.events_latest(db, sid, 3)
+    assert [e["id"] for e in newest] == [e["id"] for e in everything[-3:]]
+    assert [e["plain"] for e in newest] == ["Step 2.", "Step 3.", "Step 4."]
+    assert len(recorder.events_latest(db, sid, 0)) == 1  # clamped to 1
+    assert len(recorder.events_latest(db, sid, 999)) == 5
+
+
 def test_events_for_someone_elses_session_are_dropped(db):
     sid = recorder.start_session(db, OWNER, "pfas", "local")
     ev = TraceEvent("intake.dataset_loaded", "Loaded.", {"rows": 1})

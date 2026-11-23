@@ -152,6 +152,26 @@ def events_after(db, session_id, after_id=0, limit=100) -> list:
     return [dict(r) for r in rows]
 
 
+def events_latest(db, session_id, limit=50) -> list:
+    """The newest ``limit`` events of a session, oldest first.
+
+    Performs no access check: callers must call load_session first.
+    """
+    limit = max(1, min(int(limit), 200))
+    with db.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT id, event, pillar, plain, technical, created_at "
+            "FROM _fd.pipeline_demo_events WHERE session_id = %s "
+            "ORDER BY id DESC LIMIT %s",
+            (session_id, limit),
+        )
+        rows = cur.fetchall()
+    rows.reverse()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return [dict(r) for r in rows]
+
+
 def warn_if_off_catalogue(ev) -> None:
     """Log a catalogued event whose payload does not match the catalogue.
 
