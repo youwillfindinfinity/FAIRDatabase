@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 
+import click
 from flask import (
     Blueprint,
     abort,
@@ -21,6 +22,7 @@ from kernel.auth import login_required
 from kernel.trace import PILLARS
 
 from . import recorder
+from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
 from .progress import board_state
 from .story import load_stories
@@ -31,7 +33,7 @@ DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 _log = logging.getLogger(__name__)
 _mode_warned = False
 
-routes = Blueprint("pipeline_demo_routes", __name__)
+routes = Blueprint("pipeline_demo_routes", __name__, cli_group=None)
 
 trace.add_listener(recorder.on_trace)
 guests.on_purge(recorder.purge_guest_owner)
@@ -259,3 +261,10 @@ def api_events():
         return jsonify({"events": recorder.events_latest(g.db, row["id"], latest)})
     after = request.args.get("after", default=0, type=int)
     return jsonify({"events": recorder.events_after(g.db, row["id"], after)})
+
+
+@routes.cli.command("demo-datasets")
+def demo_datasets_command():
+    """Write the demo datasets as CSV files and print where they are."""
+    for path in datasets_generate.materialise():
+        click.echo(str(path.resolve()))

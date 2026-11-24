@@ -225,3 +225,6 @@ docs/
 
 # Local test credentials (template: backend/tests/.env.test.example)
 backend/tests/.env.test
+
+# Pipeline demo: generated example datasets (never committed; `flask demo-datasets` writes them)
+backend/plugins/pipeline_demo/datasets/files/
