@@ -219,6 +219,14 @@ def board():
     )
 
 
+def _guide_json(mission):
+    """The mission's Show me steps as plain story strings (never user data)."""
+    return [
+        {"page": g.page, "selector": g.selector, "say": g.say, "action": g.action, "value": g.value}
+        for g in mission.guide
+    ]
+
+
 @routes.get("/api/state")
 @login_required(*DEMO_ROLES)
 def api_state():
@@ -245,6 +253,7 @@ def api_state():
             "briefing": cur.briefing,
             "hints": list(cur.hints),
             "act": story.act_of(cur.slug).title,
+            "guide": _guide_json(cur),
         },
     })
 

@@ -34,11 +34,16 @@ def test_overlay_shows_in_a_session_but_not_on_demo_pages():
         assert recorder.overlay_visible() is False
         session["demo_session_id"] = 7
         assert recorder.overlay_visible() is True
-    with APP.test_request_context("/demo/board"):
+    with APP.test_request_context("/demo/stories"):
         from flask import session
 
         session["demo_session_id"] = 7
         assert recorder.overlay_visible() is False
+    with APP.test_request_context("/demo/board"):   # the board shows it, so Show me can point at its buttons
+        from flask import session
+
+        session["demo_session_id"] = 7
+        assert recorder.overlay_visible() is True
 
 
 def test_flush_without_events_returns_the_response_untouched():

@@ -26,8 +26,22 @@
               opacity:0; pointer-events:none; transition:opacity .2s ease; }
   #pd-toast.show { opacity:1; }
   body.pd-active { padding-bottom:64px; }
+  #pd-overlay button[aria-pressed="true"] { background:#1E5B5E; color:#fff; }
+  #pd-guide-note { display:block; color:#111; }
+  #pd-guide-note a { color:#0b5cad; }
+  .pd-g { position:fixed; z-index:1055; pointer-events: none; }
+  .pd-g-ring { border:3px solid #111; border-radius:6px; box-shadow:0 0 0 3px #fff; animation:pd-g-pulse 1.4s ease-in-out infinite; }
+  .pd-g-arrow { width:28px; height:30px; font-size:28px; line-height:30px; text-align:center; color:#111;
+                text-shadow:0 0 3px #fff, 0 0 6px #fff, 0 0 9px #fff; }
+  .pd-g-label { max-width:280px; box-sizing:border-box; background:#fff; color:#111; border:1px solid #111;
+                border-radius:6px; padding:8px 10px; font-size:.9rem; line-height:1.3; box-shadow:0 2px 8px rgba(0,0,0,.3); }
+  .pd-g-label.pd-g-look { pointer-events:auto; }
+  .pd-g-label .pd-g-step { font-size:.75rem; color:#444; }
+  .pd-g-label .pd-g-val { display:block; margin-top:4px; font-weight:600; }
+  .pd-g-label button { margin-top:6px; border:1px solid #111; background:#fff; color:#111; border-radius:6px; padding:2px 10px; }
+  @keyframes pd-g-pulse { 0%,100% { box-shadow:0 0 0 3px #fff; } 50% { box-shadow:0 0 0 7px #fff; } }
   @media (max-width: 600px) { #pd-overlay { left: 0 !important; } }
-  @media (prefers-reduced-motion: reduce) { #pd-drawer, #pd-toast { transition:none; } }
+  @media (prefers-reduced-motion: reduce) { #pd-drawer, #pd-toast { transition:none; } .pd-g-ring { animation:none; } }
 </style>
 
 <div id="pd-overlay" class="pd" role="region" aria-label="Demo briefing">
@@ -36,9 +50,11 @@
     <strong id="pd-title">Loading your mission…</strong>
     <span id="pd-briefing"></span>
     <span id="pd-hint" aria-live="polite" style="display:block;color:#444"></span>
+    <span id="pd-guide-note"></span>
   </div>
   <span id="pd-progress"></span>
   <button type="button" id="pd-hint-btn">Hint</button>
+  <button type="button" id="pd-guide-btn" aria-pressed="false" title="Show arrows that point at the next thing to do">Show me</button>
   <a class="pd-btn" href="/demo/board">Board</a>
   <button type="button" id="pd-drawer-btn" aria-expanded="false" aria-controls="pd-drawer">Behind the scenes</button>
 </div>
@@ -132,6 +148,7 @@
     setDrawer(false, false);
     overlay.style.display = "none";
     document.body.classList.remove("pd-active");
+    renderGuide();
     layout();
   }
   function activate() {
@@ -168,6 +185,7 @@
     checkToast(s);
     text("pd-progress", s.missions_done + "/" + s.missions_total + " missions · " + s.badges + " badges");
     showCurrent(s.current);
+    setGuide(s);
     layout();
   }
 
@@ -239,13 +257,182 @@
   });
   closeBtn.addEventListener("click", function () { setDrawer(false, true); });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && isOpen()) setDrawer(false, true);
+    if (e.key !== "Escape") return;
+    if (isOpen()) setDrawer(false, true);
+    else if (guideOn && guideBtn) setGuideOn(false);
   });
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) { clearTimeout(stateTimer); clearTimeout(eventsTimer); return; }
     refreshState();
     if (isOpen()) refreshEvents();
   });
+
+  // ---- Show me: arrows that point at the next thing to do (story "guide" steps) ----
+  var guideBtn = el("pd-guide-btn"), noteEl = el("pd-guide-note");
+  var win = typeof window !== "undefined" ? window : null;
+  var guideOn = true;                 // on the first time; afterwards the user's choice is remembered
+  try { if (sessionStorage.getItem("pd-guide-on") === "0") guideOn = false; } catch (e) {}
+  var guideSteps = [], guideKey = null, guideActive = null, guideShown = null, guideEls = null, frame = 0;
+
+  function setNote(message, href) {
+    if (!noteEl) return;
+    noteEl.textContent = "";
+    if (!message) return;
+    if (href && href.charAt(0) === "/" && href.charAt(1) !== "/") {
+      var a = document.createElement("a");
+      a.setAttribute("href", href);
+      a.textContent = message;
+      noteEl.appendChild(a);
+    } else {
+      noteEl.textContent = message;
+    }
+  }
+
+  function setGuide(s) {
+    var cur = s.current, steps = (cur && cur.guide) || [];
+    guideSteps = Array.isArray(steps) ? steps : [];
+    guideKey = cur ? "pd-guide:" + (s.story && s.story.slug) + ":" + cur.slug : null;
+    renderGuide();
+  }
+
+  function setGuideOn(on) {
+    guideOn = !!on;
+    guideShown = null;
+    try { sessionStorage.setItem("pd-guide-on", guideOn ? "1" : "0"); } catch (e) {}
+    renderGuide();
+  }
+
+  function removeGuideEls() {
+    if (!guideEls) return;
+    [guideEls.ring, guideEls.arrow, guideEls.label].forEach(function (n) {
+      if (n && n.parentNode) n.parentNode.removeChild(n);
+    });
+    guideEls = null;
+  }
+
+  function makeGuideEls() {
+    if (guideEls) return guideEls;
+    var ring = document.createElement("div"); ring.className = "pd-g pd-g-ring";
+    var arrow = document.createElement("div"); arrow.className = "pd-g pd-g-arrow";
+    var label = document.createElement("div"); label.className = "pd-g pd-g-label";
+    var stepEl = document.createElement("div"); stepEl.className = "pd-g-step";
+    var say = document.createElement("div");
+    var val = document.createElement("span"); val.className = "pd-g-val";
+    var next = document.createElement("button"); next.setAttribute("type", "button");
+    next.textContent = "Next";
+    next.addEventListener("click", function () { if (guideActive) markDone(guideActive.index); });
+    [stepEl, say, val, next].forEach(function (n) { label.appendChild(n); });
+    [ring, arrow, label].forEach(function (n) { document.body.appendChild(n); });
+    guideEls = { ring: ring, arrow: arrow, label: label, step: stepEl, say: say, val: val, next: next };
+    return guideEls;
+  }
+
+  function markDone(index) {
+    if (!guideKey) return;
+    var done = readSeen(guideKey);
+    if (!Array.isArray(done)) done = [];
+    if (done.indexOf(index) === -1) done.push(index);
+    writeSeen(guideKey, done);
+    renderGuide();
+  }
+
+  function visible(node) {
+    if (!node || !node.getBoundingClientRect) return false;
+    var r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function find(selector) {
+    try { return document.querySelector(selector); } catch (e) { return null; }
+  }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(v, hi)); }
+
+  function placeGuide() {
+    frame = 0;
+    if (!guideActive || !guideEls || !win) return;
+    var node = guideActive.node;
+    if (!visible(node)) { renderGuide(); return; }
+    var r = node.getBoundingClientRect(), vw = win.innerWidth || 1000, pad = 4;
+    var ring = guideEls.ring, arrow = guideEls.arrow, label = guideEls.label;
+    ring.style.left = (r.left - pad) + "px"; ring.style.top = (r.top - pad) + "px";
+    ring.style.width = (r.width + 2 * pad) + "px"; ring.style.height = (r.height + 2 * pad) + "px";
+    var lh = label.offsetHeight || 80, lw = label.offsetWidth || 280;
+    var above = r.top > lh + 60;
+    arrow.textContent = above ? "▼" : "▲";
+    var ay = above ? r.top - pad - 32 : r.bottom + pad + 2;
+    arrow.style.left = clamp(r.left + r.width / 2 - 14, 4, vw - 32) + "px";
+    arrow.style.top = ay + "px";
+    label.style.top = Math.max(4, above ? ay - lh - 2 : ay + 32) + "px";
+    label.style.left = clamp(r.left, 8, Math.max(8, vw - lw - 8)) + "px";
+  }
+  function schedulePlace() {
+    if (frame) return;
+    frame = win && win.requestAnimationFrame ? win.requestAnimationFrame(placeGuide) : setTimeout(placeGuide, 16);
+  }
+
+  function drawGuide() {
+    if (guideBtn) guideBtn.setAttribute("aria-pressed", guideOn ? "true" : "false");
+    setNote("", null);
+    guideActive = null;
+    if (!guideOn || stopped || !guideSteps.length || !guideKey) { removeGuideEls(); return; }
+    var path = win && win.location ? win.location.pathname : "/";
+    var done = readSeen(guideKey);
+    if (!Array.isArray(done)) done = [];
+    var pending = [], here = [];
+    guideSteps.forEach(function (st, i) {
+      if (done.indexOf(i) !== -1) return;
+      pending.push(i);
+      if (path.indexOf(st.page) === 0) here.push(i);
+    });
+    if (!pending.length) { removeGuideEls(); return; }
+    if (!here.length) {
+      removeGuideEls();
+      setNote("Go to the next step", guideSteps[pending[0]].page);
+      return;
+    }
+    var found = -1, node = null;
+    for (var k = 0; k < here.length; k++) {
+      var n = find(guideSteps[here[k]].selector);
+      if (visible(n)) { found = here[k]; node = n; break; }
+    }
+    if (found < 0) { removeGuideEls(); setNote(guideSteps[here[0]].say, null); return; }
+    var step = guideSteps[found], g = makeGuideEls();
+    guideActive = { index: found, node: node };
+    g.step.textContent = "Step " + (found + 1) + " of " + guideSteps.length;
+    g.say.textContent = step.say;
+    g.val.textContent = step.value ? (step.action === "choose" ? "Choose: " : "Type: ") + step.value : "";
+    g.val.style.display = step.value ? "" : "none";
+    var look = step.action === "look";
+    g.next.style.display = look ? "" : "none";
+    g.label.className = "pd-g pd-g-label" + (look ? " pd-g-look" : "");
+    var shownKey = guideKey + ":" + found;
+    if (guideShown !== shownKey) {
+      guideShown = shownKey;
+      try { node.scrollIntoView({ block: "center" }); } catch (e) {}
+      toast(step.say);
+    }
+    placeGuide();
+  }
+  function renderGuide() {
+    try { drawGuide(); } catch (e) { guideActive = null; removeGuideEls(); }
+  }
+
+  function onGuideEvent(e) {
+    if (!guideActive) return;
+    var step = guideSteps[guideActive.index], node = guideActive.node, t = e.target;
+    if (step.action === "look") return;
+    if (step.action === "click" ? e.type !== "click" : (e.type !== "change" && e.type !== "input")) return;
+    if (t && (t === node || (node.contains && node.contains(t)))) markDone(guideActive.index);
+  }
+
+  if (guideBtn) guideBtn.addEventListener("click", function () { setGuideOn(!guideOn); });
+  document.addEventListener("click", onGuideEvent, true);
+  document.addEventListener("change", onGuideEvent, true);
+  document.addEventListener("input", onGuideEvent, true);
+  if (win && win.addEventListener) {
+    win.addEventListener("scroll", schedulePlace, true);
+    win.addEventListener("resize", schedulePlace);
+  }
 
   document.body.classList.add("pd-active");
   if (typeof ResizeObserver !== "undefined") {

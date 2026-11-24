@@ -291,12 +291,16 @@ def flush_events(response):
 
 
 def overlay_visible() -> bool:
-    """Briefing bar and drawer: inside a demo session, on every page except /demo."""
+    """Briefing bar and drawer: inside a demo session, on every page except /demo and its pages.
+
+    The board is the exception: the Show me arrows point at the Hint and Behind the scenes
+    buttons there, so the bar is shown on it too.
+    """
     return (
         has_request_context()
         and session.get("demo_session_id") is not None
         and request.path != "/demo"
-        and not request.path.startswith("/demo/")
+        and (request.path == "/demo/board" or not request.path.startswith("/demo/"))
     )
 
 

@@ -27,6 +27,13 @@ acts:
         complete_when:
           event: intake.dataset_loaded
           where: {rows: {gte: 1}}
+        guide:
+          - {page: /demo/board, target: "guide:current-mission", action: look, say: "This is your current mission. It says what to do and why."}
+          - {page: /demo/board, target: "#pd-hint-btn", action: look, say: "Stuck? Press Hint for a tip."}
+          - {page: /demo/board, target: "#pd-drawer-btn", action: look, say: "Behind the scenes shows what the platform did, step by step."}
+          - {page: /demo/board, target: "guide:acts", action: look, say: "The story has acts. Finish an act's missions to unlock the next one."}
+          # Temporary: Task 9b replaces this with a click step on the Load button.
+          - {page: /demo/board, target: "guide:current-mission", action: look, say: "Loading the hospitals' data arrives in the next update. Until then, look around."}
       - slug: find-identifiers
         title: See which columns can identify people
         kind: main
@@ -51,6 +58,8 @@ acts:
           - 'The drawer shows one ID before and after hashing.'
           - 'The hash uses a secret key held by the server, so guessing numbers and hashing them does not work.'
         complete_when: {event: intake.pseudonyms_viewed}
+        guide:
+          - {page: /, target: "#pd-drawer-btn", say: "Open Behind the scenes to see the hashed patient IDs."}
 
   - slug: standardisation
     title: Speaking the same language

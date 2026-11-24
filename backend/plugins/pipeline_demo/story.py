@@ -14,6 +14,7 @@ booleans and strings never match them.
 from __future__ import annotations
 
 import math
+import re
 import types
 from dataclasses import dataclass
 from functools import lru_cache
@@ -27,6 +28,7 @@ __all__ = [
     "STORIES_DIR",
     "StoryError",
     "Condition",
+    "GuideStep",
     "Mission",
     "Act",
     "Story",
@@ -88,6 +90,29 @@ class Condition:
             return False
 
 
+GUIDE_ACTIONS = ("click", "type", "choose", "look")
+MAX_GUIDE_STEPS = 8
+_PAGE_RE = re.compile(r"^/[A-Za-z0-9_/.-]*$")
+_TARGET_RE = re.compile(r"^(#[A-Za-z][A-Za-z0-9_-]*|guide:[a-z0-9][a-z0-9-]*)$")
+
+
+@dataclass(frozen=True)
+class GuideStep:
+    """One "Show me" arrow: where to look on which page, and what to say (design: Task 9c)."""
+
+    page: str
+    target: str
+    say: str
+    action: str = "click"
+    value: str | None = None
+
+    @property
+    def selector(self) -> str:
+        if self.target.startswith("guide:"):
+            return f'[data-guide="{self.target[6:]}"]'
+        return self.target
+
+
 @dataclass(frozen=True)
 class Mission:
     slug: str
@@ -100,6 +125,7 @@ class Mission:
     event: str
     conditions: tuple
     local_only: bool = False
+    guide: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -211,6 +237,41 @@ def _conditions(where_spec, where):
     return tuple(out)
 
 
+def _guide(m, mw):
+    raw = m.get("guide")
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise StoryError(f"{mw}: 'guide' must be a list")
+    if len(raw) > MAX_GUIDE_STEPS:
+        raise StoryError(f"{mw}: 'guide' has {len(raw)} steps, at most {MAX_GUIDE_STEPS} are allowed")
+    steps = []
+    for i, g in enumerate(raw, 1):
+        sw = f"{mw}: guide step {i}"
+        if not isinstance(g, dict):
+            raise StoryError(f"{sw}: must be a mapping")
+        page = _string(g, "page", sw)
+        if not _PAGE_RE.match(page):
+            raise StoryError(f"{sw}: 'page' must be a path starting with '/', not {page!r}")
+        target = _string(g, "target", sw)
+        if not _TARGET_RE.match(target):
+            raise StoryError(f"{sw}: 'target' must be '#id' or 'guide:name', not {target!r}")
+        say = _string(g, "say", sw)
+        if len(say) > 140:
+            raise StoryError(f"{sw}: 'say' is {len(say)} characters, at most 140 are allowed")
+        action = g.get("action", "click")
+        if action not in GUIDE_ACTIONS:
+            raise StoryError(f"{sw}: 'action' must be one of {GUIDE_ACTIONS}, not {action!r}")
+        value = g.get("value")
+        if value is not None:
+            if action not in ("type", "choose"):
+                raise StoryError(f"{sw}: 'value' is only allowed with action 'type' or 'choose'")
+            if not isinstance(value, str) or not value or len(value) > 80:
+                raise StoryError(f"{sw}: 'value' must be a string of 1 to 80 characters")
+        steps.append(GuideStep(page, target, say, action, value))
+    return tuple(steps)
+
+
 def _mission(m, aw, pillar):
     mw = f"{aw}: mission {m.get('slug', '?')!r}"
     slug = _string(m, "slug", mw)
@@ -232,6 +293,7 @@ def _mission(m, aw, pillar):
         event=_string(done, "event", mw),
         conditions=_conditions(where_spec, mw),
         local_only=_flag(m, "local_only", mw),
+        guide=_guide(m, mw),
     )
 
 
