@@ -1,0 +1,65 @@
+"""Delete-my-history drops the user's demo datasets first (no database)."""
+import os
+import secrets
+import uuid
+
+import pytest
+
+os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
+
+import app as app_module
+from plugins.pipeline_demo import loading, recorder, routes as demo_routes
+from src.auth import decorators
+
+
+class Cur:
+    def execute(self, *a, **k): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+class DB:
+    def __init__(self): self.commits = 0
+    def cursor(self): return Cur()
+    def commit(self): self.commits += 1
+    def rollback(self): pass
+    def close(self): pass
+
+
+@pytest.fixture
+def client(monkeypatch):
+    app = app_module.create_app()
+    app.config.update(TESTING=True, PROPAGATE_EXCEPTIONS=False)
+    db = DB()
+    monkeypatch.setattr(app_module, "get_db", lambda *a, **k: db)
+    monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user"], s["email"] = str(uuid.uuid4()), "c@test.com"
+    return c, db
+
+
+def test_datasets_are_dropped_before_the_sessions_and_the_audit_row_is_written(client, monkeypatch):
+    c, db = client
+    calls = []
+    monkeypatch.setattr(loading, "drop_user_demo_datasets", lambda cur, uid: calls.append("datasets") or 2)
+    monkeypatch.setattr(recorder, "purge_owner", lambda cur, uid: calls.append("sessions"))
+    monkeypatch.setattr(demo_routes.audit, "record", lambda *a, **k: calls.append("audit"))
+    assert c.post("/demo/history/delete").status_code == 302
+    assert calls == ["datasets", "sessions", "audit"] and db.commits == 1
+
+
+def test_a_failure_commits_nothing(client, monkeypatch):
+    c, db = client
+
+    def boom(cur, uid):
+        raise RuntimeError("db")
+
+    monkeypatch.setattr(loading, "drop_user_demo_datasets", boom)
+    assert c.post("/demo/history/delete").status_code == 500 and db.commits == 0
+
+
+def test_the_confirmation_text_says_that_the_datasets_go_too(client):
+    c, _ = client
+    html = c.get("/demo/stories").get_data(as_text=True)
+    assert "demo datasets" in html and "Delete my demo history and demo data" in html

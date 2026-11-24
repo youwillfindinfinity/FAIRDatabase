@@ -71,3 +71,11 @@ def test_guest_accounts_flag(monkeypatch):
         assert mode.guest_accounts_enabled() is False
         flask_app.config["GUEST_ACCOUNTS"] = True
         assert mode.guest_accounts_enabled() is True
+
+
+def test_dataset_marker_migration_is_declared():
+    from plugins.pipeline_demo.plugin import PLUGIN
+    assert PLUGIN.sql_migrations == ["sql/001_schema.sql", "sql/002_datasets.sql"]
+    sql = (PLUGIN_DIR / "sql" / "002_datasets.sql").read_text()
+    assert "_fd.pipeline_demo_datasets" in sql and "ON DELETE CASCADE" in sql
+    assert "UNIQUE (session_id, site)" in sql

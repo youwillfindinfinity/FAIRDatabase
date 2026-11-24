@@ -29,8 +29,8 @@
   {% endif %}
   {% if logged_in %}
     <form method="post" action="{{ url_for('pipeline_demo_routes.delete_history') }}" class="mb-3"
-          onsubmit="return confirm('Delete all your demo stories and their logs?');">{{ csrf_input() }}
-      <button type="submit" class="btn btn-link p-0">Delete my demo history</button>
+          onsubmit="return confirm('Delete all your demo stories, their logs and the demo datasets you loaded?');">{{ csrf_input() }}
+      <button type="submit" class="btn btn-link p-0">Delete my demo history and demo data</button>
     </form>
   {% endif %}
 

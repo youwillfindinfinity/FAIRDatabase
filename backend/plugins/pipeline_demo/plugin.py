@@ -8,7 +8,7 @@ PLUGIN = Plugin(
     version="0.1.0",
     url_prefix="/demo",
     blueprint=routes,
-    sql_migrations=["sql/001_schema.sql"],
+    sql_migrations=["sql/001_schema.sql", "sql/002_datasets.sql"],
     required_packages=["yaml"],
     # Every signed-in role, including testers (temporary guest accounts), can take the demo.
     roles_required=("admin", "curator", "accessor", "visualizer", "tester"),

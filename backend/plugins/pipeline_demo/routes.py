@@ -17,11 +17,11 @@ from flask import (
     url_for,
 )
 
-from kernel import audit, cards as kernel_cards, guests, overlays, trace
+from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, guests, overlays, trace
 from kernel.auth import login_required
 from kernel.trace import PILLARS
 
-from . import recorder
+from . import loading, recorder
 from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
 from .progress import board_state
@@ -39,6 +39,7 @@ trace.add_listener(recorder.on_trace)
 guests.on_purge(recorder.purge_guest_owner)
 overlays.register("pipeline_demo/_overlay.html", recorder.overlay_visible)
 routes.after_app_request(recorder.flush_events)
+kernel_datasets.register_hidden_tables(loading.hidden_provider)
 
 PILLAR_LABELS = {
     "intake": "Data intake",
@@ -169,9 +170,10 @@ def delete_history():
     """Right to erasure: delete all of the user's demo sessions, their events and progress."""
     try:
         with g.db.cursor() as cur:
+            loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
             recorder.purge_owner(cur, g.user)
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
-                     after={"owner": str(g.user), "all": True})
+                     after={"owner": str(g.user), "all": True, "datasets": True})
         g.db.commit()
     except Exception:
         recorder._safe_rollback(g.db)

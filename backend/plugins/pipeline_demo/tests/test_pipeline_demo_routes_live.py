@@ -8,6 +8,14 @@ from kernel.trace import TraceEvent
 from plugins.pipeline_demo import recorder
 
 
+def _need_marker_table(app):
+    """History delete reads the marker table; skip when sql/002_datasets.sql is not applied yet."""
+    with app.app_context(), get_db().cursor() as cur:
+        cur.execute("SELECT to_regclass('_fd.pipeline_demo_datasets')")
+        if cur.fetchone()[0] is None:
+            pytest.skip("_fd.pipeline_demo_datasets does not exist (002_datasets.sql not applied)")
+
+
 def test_start_page_for_visitors_offers_login(app, monkeypatch):
     monkeypatch.setenv("FAIRDB_DEMO_MODE", "local")
     html = app.test_client().get("/demo/").get_data(as_text=True)
@@ -28,6 +36,7 @@ def test_start_page_for_visitors_on_the_hosted_demo_offers_a_guest_account(app, 
 
 class TestSignedIn:
     def test_full_flow(self, app, logged_in_user):
+        _need_marker_table(app)
         client, user = logged_in_user
         try:
             resp = client.get("/demo/")
@@ -89,6 +98,7 @@ def _cleanup_audit(app, user):
 
 class TestEdges:
     def test_modes_ownership_ended_and_erasure(self, app, logged_in_user, monkeypatch):
+        _need_marker_table(app)
         client, user = logged_in_user
         uid = str(user.id)
         foreign_owner = str(uuid.uuid4())

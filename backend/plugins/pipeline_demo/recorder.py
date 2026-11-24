@@ -31,6 +31,7 @@ __all__ = [
     "flush_events",
     "overlay_visible",
     "purge_owner",
+    "discard_events",
     "purge_guest_owner",
 ]
 
@@ -302,6 +303,12 @@ def overlay_visible() -> bool:
         and request.path != "/demo"
         and (request.path == "/demo/board" or not request.path.startswith("/demo/"))
     )
+
+
+def discard_events() -> None:
+    """Forget the events buffered in this request: a failed load rolled its work back."""
+    if has_request_context():
+        setattr(g, _BUFFER, [])
 
 
 def purge_owner(cur, user_id, *, include_audit=False) -> None:
