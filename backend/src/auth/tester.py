@@ -5,6 +5,7 @@ accessors and existing testers keep their role, so nobody is ever downgraded.
 """
 from __future__ import annotations
 
+import json
 import logging
 
 _log = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ TESTER_MAX_TASK_TYPES = 10       # also the cap on n_tasks
 TESTER_MAX_SAMPLES = 100_000
 TESTER_MAX_EPOCHS = 20
 TESTER_MAX_BATCH = 10_000
+TESTER_MAX_ARCH_BYTES = 65_536   # size of model_arch serialised as JSON
+DEFAULT_INPUT_DIM = 14           # the vertical_fl simulation's default when input_dim is absent
 
 # model_arch scalar knobs: key -> bound. Each must be a whole number in 1..bound.
 _ARCH_SCALARS = {
@@ -78,18 +81,55 @@ def _whole(value, name, bound) -> str | None:
     return None
 
 
-def tester_arch_error(role, model_arch) -> str | None:
+def _real_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _feature_groups_error(groups, input_dim, n_parties) -> str | None:
+    if not isinstance(groups, list) or not all(isinstance(x, list) for x in groups):
+        return _demo("feature_groups must be a list of lists.")
+    if len(groups) > TESTER_MAX_SIMULATED:
+        return _demo(f"at most {TESTER_MAX_SIMULATED} feature groups "
+                     f"(requested {len(groups)}).")
+    if n_parties is not None and len(groups) < n_parties:
+        return _demo(f"feature_groups needs at least n_parties ({n_parties}) groups "
+                     f"(given {len(groups)}).")
+    total = 0
+    for group in groups:
+        total += len(group)
+        if total > input_dim:
+            return _demo(f"feature_groups may list at most input_dim ({input_dim}) "
+                         "features in total.")
+        for i in group:
+            if not _real_int(i):
+                return _demo("every feature index in feature_groups must be an integer.")
+            if i < 0 or i >= input_dim:
+                return _demo(f"feature indices must be between 0 and {input_dim - 1} "
+                             f"(input_dim is {input_dim}); got {i}.")
+    return None
+
+
+def tester_arch_error(role, model_arch, n_parties=None) -> str | None:
     """Message when a tester's ``model_arch`` would size the simulation beyond the demo.
 
     Checks every compute-sizing field the simulations read (``input_dim``, ``hidden_dims``,
     ``output_dim``, ``embed_dim``, ``hidden_dim``, ``n_experts``) plus sample count, epoch
-    and batch-size knobs, and ``feature_groups``. Fields that are absent are not checked
-    (the simulation defaults are within bounds). None for other roles.
+    and batch-size knobs, and ``feature_groups`` (integer indices below ``input_dim``, at
+    most ``input_dim`` in total, and at least ``n_parties`` groups when ``n_parties`` is
+    given). Fields that are absent are not checked (the simulation defaults are within
+    bounds). The serialised ``model_arch`` is capped at TESTER_MAX_ARCH_BYTES. None for
+    other roles.
     """
     if role != "tester":
         return None
     if not isinstance(model_arch, dict):
         return _demo("model_arch must be an object.")
+    try:
+        size = len(json.dumps(model_arch))
+    except (TypeError, ValueError):
+        return _demo("model_arch must be plain JSON.")
+    if size > TESTER_MAX_ARCH_BYTES:
+        return _demo(f"model_arch may be at most {TESTER_MAX_ARCH_BYTES} bytes as JSON.")
     for key, bound in _ARCH_SCALARS.items():
         if key in model_arch:
             err = _whole(model_arch[key], key, bound)
@@ -103,18 +143,17 @@ def tester_arch_error(role, model_arch) -> str | None:
             return _demo(f"at most {TESTER_MAX_HIDDEN_LAYERS} hidden layers "
                          f"(requested {len(dims)}).")
         for d in dims:
+            if not _real_int(d):      # the engine passes these to torch unconverted
+                return _demo("each hidden width must be an integer.")
             err = _whole(d, "each hidden width", TESTER_MAX_WIDTH)
             if err:
                 return err
     if "feature_groups" in model_arch:
-        groups = model_arch["feature_groups"]
-        if not isinstance(groups, list) or not all(isinstance(x, list) for x in groups):
-            return _demo("feature_groups must be a list of lists.")
-        if len(groups) > TESTER_MAX_SIMULATED:
-            return _demo(f"at most {TESTER_MAX_SIMULATED} feature groups "
-                         f"(requested {len(groups)}).")
-        if any(len(x) > TESTER_MAX_INPUT_DIM for x in groups):
-            return _demo(f"at most {TESTER_MAX_INPUT_DIM} features per group.")
+        # The scalar loop above already proved input_dim, when present, coerces to an int.
+        input_dim = int(model_arch.get("input_dim", DEFAULT_INPUT_DIM))
+        err = _feature_groups_error(model_arch["feature_groups"], input_dim, n_parties)
+        if err:
+            return err
     return None
 
 

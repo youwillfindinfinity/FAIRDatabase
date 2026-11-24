@@ -87,7 +87,7 @@ def create_task():
         tester_cap_error(g.role, rounds=rounds_total, clients=sim_n_clients,
                          parties=n_parties)
         or tester_task_types_error(g.role, task_types, n_tasks)
-        or tester_arch_error(g.role, model_arch)
+        or tester_arch_error(g.role, model_arch, n_parties=n_parties)
         or tester_task_limit_error(g.role, g.db, g.user)
     )
     if cap_error:

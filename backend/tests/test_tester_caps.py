@@ -130,7 +130,6 @@ CAPS = [
     (VFL, "model_arch.local_epochs", 21, 20),
     (VFL, "model_arch.batch_size", 10001, 10000),
     (VFL, "model_arch.feature_groups", [[0]] * 11, [[0]] * 10),
-    (VFL, "model_arch.feature_groups", [list(range(2001))], [list(range(2000))]),
 ]
 IDS = [f"{p}-{f}-{i}" for i, (p, f, _, _) in enumerate(CAPS)]
 
@@ -286,3 +285,83 @@ def test_enrol_non_numeric_budget_is_400_for_every_role(client, monkeypatch, rol
     _login(client, monkeypatch, role)
     resp = client.post(ENROLL, data='{"total_budget": %s}' % raw, content_type="application/json")
     assert resp.status_code == 400, (role, raw, resp.status_code)
+
+
+# --- shape of model_arch values -------------------------------------------------------
+
+BAD_GROUPS = {
+    "nested": [[[0, 1]], [[2]], [[3]]],
+    "dict-entry": [[{"a": 1}], [1], [2]],
+    "string-entry": [["0"], [1], [2]],
+    "float-entry": [[0.5], [1], [2]],
+    "bool-entry": [[True], [1], [2]],
+    "negative": [[-1], [1], [2]],
+    "out-of-range": [[14], [1], [2]],
+    "more-than-input-dim": [[0] * 15, [1], [2]],
+    "fewer-than-n-parties": [[0, 1], [2, 3]],
+}
+
+
+@pytest.mark.parametrize("groups", list(BAD_GROUPS.values()), ids=list(BAD_GROUPS))
+def test_tester_bad_feature_groups_are_rejected(client, monkeypatch, groups):
+    resp = _post(client, monkeypatch, "tester", VFL,
+                 _with(BASE, "model_arch.feature_groups", groups))
+    assert resp.status_code == 400
+    assert "demo" in resp.get_json()["error"].lower()
+
+
+def test_tester_input_dim_bounds_the_feature_indices(client, monkeypatch):
+    payload = _with(BASE, "model_arch.feature_groups", [[0], [1], [20]])
+    assert _post(client, monkeypatch, "tester", VFL, payload).status_code == 400
+    payload = _with(payload, "model_arch.input_dim", 21)
+    assert _post(client, monkeypatch, "tester", VFL, payload).status_code == 201
+
+
+def test_tester_valid_partition_is_created(client, monkeypatch):
+    for groups in ([[0, 1, 2], [3, 4], [5, 6, 7]], [list(range(14))[:5], [5, 6], [7], [8, 9]]):
+        resp = _post(client, monkeypatch, "tester", VFL,
+                     _with(BASE, "model_arch.feature_groups", groups))
+        assert resp.status_code == 201, resp.get_data(as_text=True)
+
+
+def test_tester_fewer_groups_than_n_parties_depends_on_n_parties(client, monkeypatch):
+    payload = _with(BASE, "model_arch.feature_groups", [[0, 1], [2, 3]])
+    assert _post(client, monkeypatch, "tester", VFL, payload).status_code == 400
+    assert _post(client, monkeypatch, "tester", VFL, _with(payload, "n_parties", 2)).status_code == 201
+
+
+@pytest.mark.parametrize("dims", [["512"], [64.9], [True]], ids=["str", "float", "bool"])
+@pytest.mark.parametrize("path", [HFL, VFL])
+def test_tester_hidden_dims_must_be_real_ints(client, monkeypatch, path, dims):
+    resp = _post(client, monkeypatch, "tester", path, _with(BASE, "model_arch.hidden_dims", dims))
+    assert resp.status_code == 400
+    assert "demo" in resp.get_json()["error"].lower()
+
+
+@pytest.mark.parametrize("path", [HFL, VFL])
+def test_tester_model_arch_over_64_kb_is_rejected(client, monkeypatch, path):
+    resp = _post(client, monkeypatch, "tester", path,
+                 _with(BASE, "model_arch.note", "x" * 70_000))
+    assert resp.status_code == 400
+    assert "demo" in resp.get_json()["error"].lower()
+
+
+@pytest.mark.parametrize("path", [HFL, VFL])
+def test_tester_unknown_small_keys_are_allowed(client, monkeypatch, path):
+    resp = _post(client, monkeypatch, "tester", path, _with(BASE, "model_arch.note", "hello"))
+    assert resp.status_code == 201
+
+
+CURATOR_PAYLOADS = [
+    (VFL, "model_arch.feature_groups", g) for g in BAD_GROUPS.values()
+] + [
+    (p, "model_arch.hidden_dims", d) for p in (HFL, VFL) for d in (["512"], [64.9], [True])
+] + [
+    (p, "model_arch.note", "x" * 70_000) for p in (HFL, VFL)
+]
+
+
+@pytest.mark.parametrize("path,field,value", CURATOR_PAYLOADS)
+def test_curator_is_not_refused_by_the_shape_checks(client, monkeypatch, path, field, value):
+    resp = _post(client, monkeypatch, "curator", path, _with(BASE, field, value))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
