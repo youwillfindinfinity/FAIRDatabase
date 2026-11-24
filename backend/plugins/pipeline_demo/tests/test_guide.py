@@ -62,6 +62,9 @@ def test_look_action_is_valid_without_a_value(tmp_path):
     {"say": "  "},
     {"page": "demo/board"},
     {"page": "/demo board"},
+    {"page": "//evil.com"},
+    {"page": "/x\n"},
+    {"page": "/\\evil.com"},
     {"target": "div.x"},
     {"target": "guide:Bad"},
     {"action": "drag"},
@@ -194,7 +197,8 @@ def test_every_guide_page_is_a_route_prefix():
 def test_overlay_template_has_the_required_pieces():
     html = (PLUGIN / "templates" / "pipeline_demo" / "_overlay.html").read_text(encoding="utf-8")
     for needle in ('id="pd-guide-btn"', "aria-pressed", "prefers-reduced-motion", "pointer-events: none",
-                   "sessionStorage", "textContent", "pd-guide-on"):
+                   "sessionStorage", "textContent", "pd-guide-on", 'id="pd-guide-live"', 'aria-live="polite"'):
         assert needle in html, needle
+    assert "toast(step.say)" not in html and "isOpen()" in html
     assert "<script src=" not in html and "innerHTML" not in html
     assert not re.search(r"\r", html)

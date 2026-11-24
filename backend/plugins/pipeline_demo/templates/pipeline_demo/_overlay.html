@@ -66,6 +66,7 @@
   <div id="pd-events"></div>
 </aside>
 <div id="pd-toast" role="status" aria-live="polite"></div>
+<div id="pd-guide-live" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></div>
 
 <script>
 (function () {
@@ -233,6 +234,7 @@
 
   function setDrawer(open, returnFocus) {
     drawer.classList.toggle("open", open);
+    renderGuide();
     drawerBtn.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) {
       drawer.removeAttribute("inert");
@@ -278,7 +280,7 @@
     if (!noteEl) return;
     noteEl.textContent = "";
     if (!message) return;
-    if (href && href.charAt(0) === "/" && href.charAt(1) !== "/") {
+    if (href && /^\/([^\/\\]|$)/.test(href)) {
       var a = document.createElement("a");
       a.setAttribute("href", href);
       a.textContent = message;
@@ -374,7 +376,7 @@
     if (guideBtn) guideBtn.setAttribute("aria-pressed", guideOn ? "true" : "false");
     setNote("", null);
     guideActive = null;
-    if (!guideOn || stopped || !guideSteps.length || !guideKey) { removeGuideEls(); return; }
+    if (!guideOn || stopped || isOpen() || !guideSteps.length || !guideKey) { removeGuideEls(); return; }
     var path = win && win.location ? win.location.pathname : "/";
     var done = readSeen(guideKey);
     if (!Array.isArray(done)) done = [];
@@ -409,7 +411,12 @@
     if (guideShown !== shownKey) {
       guideShown = shownKey;
       try { node.scrollIntoView({ block: "center" }); } catch (e) {}
-      toast(step.say);
+      var said = readSeen("pd-guide-said");
+      if (said !== shownKey) {
+        writeSeen("pd-guide-said", shownKey);
+        var live = el("pd-guide-live");
+        if (live) live.textContent = step.say;
+      }
     }
     placeGuide();
   }

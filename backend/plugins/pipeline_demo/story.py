@@ -92,7 +92,7 @@ class Condition:
 
 GUIDE_ACTIONS = ("click", "type", "choose", "look")
 MAX_GUIDE_STEPS = 8
-_PAGE_RE = re.compile(r"^/[A-Za-z0-9_/.-]*$")
+_PAGE_RE = re.compile(r"/[A-Za-z0-9_/.-]*")
 _TARGET_RE = re.compile(r"^(#[A-Za-z][A-Za-z0-9_-]*|guide:[a-z0-9][a-z0-9-]*)$")
 
 
@@ -251,7 +251,7 @@ def _guide(m, mw):
         if not isinstance(g, dict):
             raise StoryError(f"{sw}: must be a mapping")
         page = _string(g, "page", sw)
-        if not _PAGE_RE.match(page):
+        if not _PAGE_RE.fullmatch(page) or page.startswith("//"):
             raise StoryError(f"{sw}: 'page' must be a path starting with '/', not {page!r}")
         target = _string(g, "target", sw)
         if not _TARGET_RE.match(target):
