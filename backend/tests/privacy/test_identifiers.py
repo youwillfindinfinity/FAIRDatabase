@@ -113,3 +113,54 @@ def test_pfas_site_headers_keep_their_hits():
               "c": ["pat_no", "Name", "BirthDate", "Postcode", "DeliveryDate"]}
     for k, h in heads.items():
         assert [x.column for x in detect_identifier_columns(h, [])] == expect[k]
+
+
+@pytest.mark.parametrize("header", [
+    "patientnaam", "name_of_patient", "middle_name", "parentname", "doctor_name", "gp_name", "huisarts",
+    "physician_name", "huisartsnaam", "artsnaam", "initials", "patient_initials", "voorletters",
+    "sofinummer", "dossiernummer", "ziekenhuisnummer", "hospital_number", "case_number", "nhs_number",
+    "nhsnumber", "national_id", "insurance_number", "participant_id", "donor_id", "record_id", "study_id",
+    "pt_id", "subj_id", "ptid", "user_id", "ip", "ipaddress", "ip_address", "gsm", "fax", "tel1", "phone1",
+])
+def test_more_direct_headers(header):
+    assert kinds([header]) == {header: "direct"}
+
+
+@pytest.mark.parametrize("header", [
+    "yob", "latitude", "longitude", "lat", "lon", "visit_date", "sampling_date", "discharge_date",
+    "admission_date",
+])
+def test_more_quasi_headers(header):
+    assert kinds([header]) == {header: "quasi"}
+
+
+@pytest.mark.parametrize("header", [
+    "sample_id", "birth_weight", "birth_mode", "cell_death", "sex_ratio", "zip_file", "gene_name",
+    "taxon_name", "latency", "lonely", "flat", "ipsilateral", "recorded_by", "studyarm",
+])
+def test_more_negatives(header):
+    assert kinds([header]) == {}
+
+
+@pytest.mark.parametrize("value", ["1000bp", "2000 ng", "5 mg", "12kb", "1000 mg", "3000 kb", "2500ml"])
+def test_unit_like_values_are_not_postcodes(value):
+    assert kinds(["c"], [[value]] * 10) == {}
+
+
+@pytest.mark.parametrize("value", ["3.4.21", "1.2.3", "10.1.5", "12/5/21", "2.7.11"])
+def test_ec_numbers_and_versions_are_not_dates(value):
+    assert kinds(["c"], [[value]] * 10) == {}
+
+
+@pytest.mark.parametrize("value", ["01.03.1990", "1/3/1990", "2024-03-01", "2024/3/1", "31-12-2005"])
+def test_real_dates_still_count(value):
+    assert kinds(["c"], [[value]] * 10) == {"c": "quasi"}
+
+
+def test_dutch_postcodes_still_count():
+    assert kinds(["c"], [["1234 AB"], ["5678CD"]] * 5) == {"c": "quasi"}
+
+
+def test_bytes_headers_are_decoded():
+    hits = detect_identifier_columns([b"name", b"gene_name"], [])
+    assert [(h.column, h.kind) for h in hits] == [("name", "direct")]
