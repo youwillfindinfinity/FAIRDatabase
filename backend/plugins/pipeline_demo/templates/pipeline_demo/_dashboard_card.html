@@ -7,9 +7,9 @@
       <strong>Federated learning</strong>. Ready-made synthetic data, or your own file on your own computer.
     </p>
     {% if demo_session_open() %}
-      <a href="/demo/board" role="button" class="btn btn-primary-custom">Resume your story</a>
+      <a href="{{ url_for('pipeline_demo_routes.board') }}" role="button" class="btn btn-primary-custom">Resume your story</a>
     {% else %}
-      <a href="/demo/stories" role="button" class="btn btn-primary-custom">Start the guided demo</a>
+      <a href="{{ url_for('pipeline_demo_routes.stories') }}" role="button" class="btn btn-primary-custom">Start the guided demo</a>
     {% endif %}
   </div>
 </div>

@@ -20,7 +20,7 @@
    </h1>
    <div style="height:3vh;"></div>
    <div class="container">
-      {% for card in dashboard_cards|default([]) %}<div class="row mb-3">{% include card ignore missing %}</div>{% endfor %}
+      {%- for card in dashboard_cards|default([]) %}<div class="row mb-3">{% include card ignore missing %}</div>{% endfor %}
       <div class="row">
          <div class="col-md-4 mb-3">
             <div class="card">

@@ -69,6 +69,7 @@ def _demo_session_open():
     try:
         return _session_context() is not None
     except Exception:  # noqa: BLE001 — the card must never break the dashboard
+        recorder._safe_rollback(g.db)
         return False
 
 

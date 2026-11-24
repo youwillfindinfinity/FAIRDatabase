@@ -55,3 +55,22 @@ def test_card_is_readable_in_both_themes(client, monkeypatch):
     start = html.index("pd-dashboard-card")
     card = html[start:start + 1500]
     assert "color:#111" in card and "background:#fff" in card   # explicit colours, no theme dependence
+
+
+def test_failing_query_shows_start_and_rolls_back(monkeypatch):
+    app = app_module.create_app()
+    app.config.update(TESTING=True, PROPAGATE_EXCEPTIONS=False)
+    rolled = []
+
+    class BrokenDB(DB):
+        def cursor(self): raise RuntimeError("aborted")
+        def rollback(self): rolled.append(True)
+
+    monkeypatch.setattr(app_module, "get_db", lambda *a, **k: BrokenDB())
+    monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user"], s["email"], s["demo_session_id"] = str(uuid.uuid4()), "u@test.com", 7
+    html = c.get("/dashboard/").get_data(as_text=True)
+    assert "Start the guided demo" in html and "Resume" not in html
+    assert rolled
