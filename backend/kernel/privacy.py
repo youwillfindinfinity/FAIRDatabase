@@ -21,6 +21,7 @@ from src.privacy.helpers import (
     add_randomized_response,
     clip_gradients,
 )
+from src.privacy.identifiers import IdentifierHit, detect_identifier_columns
 
 # RDP-based DP accounting — physically relocated into the kernel in Phase 5
 # (was src/federated/fl_privacy.py).
@@ -42,4 +43,7 @@ __all__ = [
     # DP accounting
     "compute_noise_multiplier",
     "compute_epsilon_spent",
+    # identifier detection
+    "detect_identifier_columns",
+    "IdentifierHit",
 ]
