@@ -63,3 +63,53 @@ def test_short_rows_do_not_crash():
 def test_kernel_facade_exports_it():
     from kernel import privacy
     assert privacy.detect_identifier_columns is detect_identifier_columns
+
+
+@pytest.mark.parametrize("header", [
+    "gene_name", "species_name", "taxon_name", "sample_name", "file_name", "hospital_name", "site_name",
+    "metabolite_name", "mail_flag", "GeneName", "dataset_name",
+])
+def test_names_of_things_are_not_flagged(header):
+    assert kinds([header]) == {}
+
+
+@pytest.mark.parametrize("header", [
+    "dateofbirth", "birthdate", "DateOfBirth", "huisnummer",
+])
+def test_run_together_quasi_headers(header):
+    assert kinds([header]) == {header: "quasi"}
+
+
+@pytest.mark.parametrize("header", [
+    "lastname", "firstname", "fullname", "emailaddress", "patientcode", "patientid", "subject_id", "subjectid",
+    "bsn", "burgerservicenummer", "patiëntnummer", "telefoon", "phone", "telefoonnummer", "voornaam",
+    "achternaam", "meisjesnaam", "roepnaam", "given_name", "family name", "maiden_name", "patient_name",
+    "partner_name", "child_name", "father_name", "e_mail_adres", "mail", "e-mail",
+])
+def test_run_together_and_person_name_headers_are_direct(header):
+    assert kinds([header]) == {header: "direct"}
+
+
+def test_non_string_values_do_not_raise():
+    rows = [[None, 3, 2.5], [b"x", float("nan"), True]]
+    assert kinds(["a", "b", "c"], rows) == {}
+
+
+def test_timestamp_values_are_dates():
+    rows = [[f"2024-03-{i + 1:02d} 10:00:00"] for i in range(10)]
+    assert kinds(["c"], rows) == {"c": "quasi"}
+    rows = [[f"2024-03-{i + 1:02d}T10:00:00Z"] for i in range(10)]
+    assert kinds(["c"], rows) == {"c": "quasi"}
+
+
+def test_pfas_site_headers_keep_their_hits():
+    heads = {
+        "a": ["patient_nr", "mother_name", "mother_birth_date", "postcode", "delivery_date", "pfoa (ng/ml)"],
+        "b": ["PatientID", "mother_name", "dob_mother", "zip", "delivery_dt", "PFOA_serum"],
+        "c": ["pat_no", "Name", "BirthDate", "Postcode", "DeliveryDate", "pfoa_ug_l"],
+    }
+    expect = {"a": ["patient_nr", "mother_name", "mother_birth_date", "postcode", "delivery_date"],
+              "b": ["PatientID", "mother_name", "dob_mother", "zip", "delivery_dt"],
+              "c": ["pat_no", "Name", "BirthDate", "Postcode", "DeliveryDate"]}
+    for k, h in heads.items():
+        assert [x.column for x in detect_identifier_columns(h, [])] == expect[k]
