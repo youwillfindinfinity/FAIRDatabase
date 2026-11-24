@@ -29,6 +29,7 @@ OPEN_FOR_TESTERS = [
     ("GET", "/data/reset_generalization"),
     ("GET", "/data/download_generalized"),
     ("GET", "/data/p29score"),
+    ("GET", "/data/upload_metadata/t"),
     ("POST", "/data/datasets/1/fl-enroll"),
     ("GET", "/privacy/privacy_processing"),
     ("GET", "/privacy/differential_privacy"),
@@ -63,7 +64,6 @@ CLOSED_FOR_TESTERS = [
     ("POST", "/dashboard/update"),
     ("GET", "/model/ui"),
     ("POST", "/model/run"),
-    ("GET", "/data/upload_metadata/t"),
     ("GET", "/dashboard/upload"),
     ("POST", "/dashboard/upload"),
     ("GET", "/fl/ui"),
@@ -75,9 +75,15 @@ CLOSED_FOR_TESTERS = [
 class _Cur:
     description = []
 
-    def execute(self, *a, **kw): pass
+    _owned = False
+
+    def execute(self, sql="", *a, **kw):
+        # The stub user owns every dataset, so the own-data check passes and
+        # only the role gate is under test.
+        self._owned = "owner_id" in str(sql)
+
     def fetchall(self): return []
-    def fetchone(self): return None
+    def fetchone(self): return (1,) if self._owned else None
     def __enter__(self): return self
     def __exit__(self, *a): return False
 

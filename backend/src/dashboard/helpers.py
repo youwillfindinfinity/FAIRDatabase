@@ -28,12 +28,13 @@ def filter_owned_tables(cur, tables, user_id, role):
     """Restrict ``tables`` to those owned by ``user_id`` for non-admin callers.
 
     ``tables`` is an iterable of physical table names in the ``_fd`` schema.
-    Admins keep the full list. Curators get only tables whose
-    ``metadata_tables.owner_id`` matches their uuid. Other roles get nothing.
+    Admins keep the full list. Curators and testers get only tables
+    whose ``metadata_tables.owner_id`` matches their uuid (tester: same as
+    curator, own datasets only). Other roles get nothing.
     """
     if role == "admin":
         return list(tables)
-    if role != "curator" or not user_id:
+    if role not in ("curator", "tester") or not user_id:
         return []
     tables = list(tables)
     if not tables:
@@ -49,11 +50,12 @@ def filter_owned_tables(cur, tables, user_id, role):
 def assert_can_modify_table(cur, table_name, user_id, role):
     """Raise PermissionError unless the caller may mutate ``table_name``.
 
-    Admins always pass. Curators pass only when they own the dataset.
+    Admins always pass. Curators and testers pass only when they own the
+    dataset (tester: same as curator, own datasets only).
     """
     if role == "admin":
         return
-    if role != "curator" or not user_id:
+    if role not in ("curator", "tester") or not user_id:
         raise PermissionError("forbidden")
     cur.execute(
         "SELECT 1 FROM _fd.metadata_tables "
@@ -76,7 +78,7 @@ def assert_can_modify_dataset(cur, dataset_id, user_id, role):
         ds_id = int(dataset_id)
     except (TypeError, ValueError):
         raise ValueError("dataset_id must be an integer")
-    if role not in ("admin", "curator") or not user_id:
+    if role not in ("admin", "curator", "tester") or not user_id:
         raise PermissionError("forbidden")
     cur.execute("SELECT owner_id FROM _fd.metadata_tables WHERE id = %s", (ds_id,))
     row = cur.fetchone()
@@ -91,6 +93,7 @@ def filter_readable_tables(cur, tables, user_id, role):
 
     - admin           : everything in the input list
     - curator         : tables they own
+    - tester          : same as curator - own datasets only, no grants
     - accessor        : tables they own OR have an explicit dataset_grants row for
     - visualizer/none : nothing (visualizers go through aggregate viz endpoints)
     """
@@ -101,7 +104,7 @@ def filter_readable_tables(cur, tables, user_id, role):
     tables = list(tables)
     if not tables:
         return []
-    if role == "curator":
+    if role in ("curator", "tester"):
         cur.execute(
             "SELECT table_name FROM _fd.metadata_tables "
             "WHERE owner_id = %s AND table_name = ANY(%s)",
@@ -124,13 +127,14 @@ def filter_readable_tables(cur, tables, user_id, role):
 def assert_can_read_table(cur, table_name, user_id, role):
     """Raise PermissionError unless the caller may read ``table_name``.
 
-    Mirrors ``filter_readable_tables`` for single-table entry points.
+    Mirrors ``filter_readable_tables`` for single-table entry points
+    (tester: same as curator - own datasets only).
     """
     if role == "admin":
         return
-    if not user_id or role not in ("curator", "accessor"):
+    if not user_id or role not in ("curator", "tester", "accessor"):
         raise PermissionError("forbidden")
-    if role == "curator":
+    if role in ("curator", "tester"):
         cur.execute(
             "SELECT 1 FROM _fd.metadata_tables "
             "WHERE table_name = %s AND owner_id = %s LIMIT 1",

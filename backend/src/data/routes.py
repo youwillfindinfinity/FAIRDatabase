@@ -221,7 +221,7 @@ def download_generalized():
 
 
 @routes.route("/upload_metadata/<table_name>", methods=["GET", "POST"])
-@login_required("admin", "curator")
+@login_required("admin", "curator", "tester")
 def upload_metadata(table_name):
     """Upload sample metadata for a dataset."""
     from .metadata_helpers import validate_metadata_csv, store_metadata
