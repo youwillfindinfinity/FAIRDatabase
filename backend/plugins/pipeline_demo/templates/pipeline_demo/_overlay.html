@@ -290,10 +290,15 @@
     }
   }
 
+  var NO_GUIDE = "No step-by-step guide for this mission yet: the tools for this part of the demo are still being built.";
+  var guideSides = [], guideSlug = null;
+
   function setGuide(s) {
     var cur = s.current, steps = (cur && cur.guide) || [];
     guideSteps = Array.isArray(steps) ? steps : [];
-    guideKey = cur ? "pd-guide:" + (s.story && s.story.slug) + ":" + cur.slug : null;
+    guideSides = Array.isArray(s.side_guides) ? s.side_guides : [];
+    guideSlug = s.story && s.story.slug;
+    guideKey = cur ? "pd-guide:" + guideSlug + ":" + cur.slug : null;
     renderGuide();
   }
 
@@ -322,19 +327,19 @@
     var val = document.createElement("span"); val.className = "pd-g-val";
     var next = document.createElement("button"); next.setAttribute("type", "button");
     next.textContent = "Next";
-    next.addEventListener("click", function () { if (guideActive) markDone(guideActive.index); });
+    next.addEventListener("click", function () { if (guideActive && guideActive.key) markDone(guideActive.key, guideActive.index); });
     [stepEl, say, val, next].forEach(function (n) { label.appendChild(n); });
     [ring, arrow, label].forEach(function (n) { document.body.appendChild(n); });
     guideEls = { ring: ring, arrow: arrow, label: label, step: stepEl, say: say, val: val, next: next };
     return guideEls;
   }
 
-  function markDone(index) {
-    if (!guideKey) return;
-    var done = readSeen(guideKey);
+  function markDone(key, index) {
+    if (!key) return;
+    var done = readSeen(key);
     if (!Array.isArray(done)) done = [];
     if (done.indexOf(index) === -1) done.push(index);
-    writeSeen(guideKey, done);
+    writeSeen(key, done);
     renderGuide();
   }
 
@@ -372,42 +377,75 @@
     frame = win && win.requestAnimationFrame ? win.requestAnimationFrame(placeGuide) : setTimeout(placeGuide, 16);
   }
 
+  // Candidate steps in order: the current mission's, then those of unfinished side missions.
+  function candidates(side) {
+    var list = [];
+    if (side) {
+      guideSides.forEach(function (sm) {
+        var key = "pd-guide:" + guideSlug + ":" + sm.mission, done = readSeen(key);
+        if (!Array.isArray(done)) done = [];
+        (sm.steps || []).forEach(function (st, i) {
+          if (done.indexOf(i) === -1) list.push({ step: st, key: key, index: i, total: sm.steps.length, side: true });
+        });
+      });
+    } else {
+      var d = readSeen(guideKey);
+      if (!Array.isArray(d)) d = [];
+      guideSteps.forEach(function (st, i) {
+        if (d.indexOf(i) === -1) list.push({ step: st, key: guideKey, index: i, total: guideSteps.length, side: false });
+      });
+    }
+    return list;
+  }
+
+  function pick(list, path) {
+    for (var k = 0; k < list.length; k++) {
+      var c = list[k];
+      if (path.indexOf(c.step.page) !== 0) continue;
+      var n = find(c.step.selector);
+      if (visible(n)) { c.node = n; return c; }
+    }
+    return null;
+  }
+
   function drawGuide() {
     if (guideBtn) guideBtn.setAttribute("aria-pressed", guideOn ? "true" : "false");
     setNote("", null);
     guideActive = null;
-    if (!guideOn || stopped || isOpen() || !guideSteps.length || !guideKey) { removeGuideEls(); return; }
+    if (!guideOn || stopped || isOpen() || !guideKey) { removeGuideEls(); return; }
     var path = win && win.location ? win.location.pathname : "/";
-    var done = readSeen(guideKey);
-    if (!Array.isArray(done)) done = [];
-    var pending = [], here = [];
-    guideSteps.forEach(function (st, i) {
-      if (done.indexOf(i) !== -1) return;
-      pending.push(i);
-      if (path.indexOf(st.page) === 0) here.push(i);
-    });
-    if (!pending.length) { removeGuideEls(); return; }
-    if (!here.length) {
+    var main = candidates(false), sides = candidates(true);
+    var hereMain = main.filter(function (c) { return path.indexOf(c.step.page) === 0; });
+    var chosen = pick(main, path);
+    if (!chosen && !hereMain.length) chosen = pick(sides, path);
+    if (!chosen && !guideSteps.length) {
+      // No guide for this mission at all: never go quiet.
+      if (path === "/demo/board" || path.indexOf("/demo/board/") === 0) {
+        var target = find('[data-guide="current-mission"]');
+        if (visible(target)) {
+          chosen = { step: { say: NO_GUIDE, action: "look", value: null }, key: null, index: 0, total: 0,
+                     side: false, node: target, none: true };
+        }
+      }
+      if (!chosen) { removeGuideEls(); setNote(NO_GUIDE, null); return; }
+    }
+    if (!chosen) {
       removeGuideEls();
-      setNote("Go to the next step", guideSteps[pending[0]].page);
+      if (hereMain.length) setNote(hereMain[0].step.say, null);
+      else if (main.length) setNote("Go to the next step", main[0].step.page);
       return;
     }
-    var found = -1, node = null;
-    for (var k = 0; k < here.length; k++) {
-      var n = find(guideSteps[here[k]].selector);
-      if (visible(n)) { found = here[k]; node = n; break; }
-    }
-    if (found < 0) { removeGuideEls(); setNote(guideSteps[here[0]].say, null); return; }
-    var step = guideSteps[found], g = makeGuideEls();
-    guideActive = { index: found, node: node };
-    g.step.textContent = "Step " + (found + 1) + " of " + guideSteps.length;
+    var step = chosen.step, node = chosen.node, g = makeGuideEls();
+    guideActive = { index: chosen.index, key: chosen.key, node: node, step: step };
+    g.step.textContent = chosen.none ? "" : (chosen.side ? "Side mission: " : "") + "Step " + (chosen.index + 1) + " of " + chosen.total;
+    g.step.style.display = chosen.none ? "none" : "";
     g.say.textContent = step.say;
     g.val.textContent = step.value ? (step.action === "choose" ? "Choose: " : "Type: ") + step.value : "";
     g.val.style.display = step.value ? "" : "none";
-    var look = step.action === "look";
+    var look = step.action === "look" && !chosen.none;
     g.next.style.display = look ? "" : "none";
     g.label.className = "pd-g pd-g-label" + (look ? " pd-g-look" : "");
-    var shownKey = guideKey + ":" + found;
+    var shownKey = (chosen.none ? "pd-guide-none:" + guideKey : chosen.key + ":" + chosen.index);
     if (guideShown !== shownKey) {
       guideShown = shownKey;
       try { node.scrollIntoView({ block: "center" }); } catch (e) {}
@@ -426,10 +464,11 @@
 
   function onGuideEvent(e) {
     if (!guideActive) return;
-    var step = guideSteps[guideActive.index], node = guideActive.node, t = e.target;
+    var step = guideActive.step, node = guideActive.node, t = e.target;
+    if (!guideActive.key) return;
     if (step.action === "look") return;
     if (step.action === "click" ? e.type !== "click" : (e.type !== "change" && e.type !== "input")) return;
-    if (t && (t === node || (node.contains && node.contains(t)))) markDone(guideActive.index);
+    if (t && (t === node || (node.contains && node.contains(t)))) markDone(guideActive.key, guideActive.index);
   }
 
   if (guideBtn) guideBtn.addEventListener("click", function () { setGuideOn(!guideOn); });

@@ -385,6 +385,20 @@ def _guide_json(mission):
     ]
 
 
+def _side_guides(story, cur, completed, mode):
+    """Show me steps of the unfinished side missions in the current act (story strings only)."""
+    if cur is None:
+        return []
+    out = []
+    for m in story.act_of(cur.slug).missions:
+        if m.kind != "side" or m.slug in completed or not m.guide:
+            continue
+        if m.local_only and mode != "local":
+            continue
+        out.append({"mission": m.slug, "title": m.title, "steps": _guide_json(m)})
+    return out
+
+
 @routes.get("/api/state")
 @login_required(*DEMO_ROLES)
 def api_state():
@@ -413,6 +427,7 @@ def api_state():
             "act": story.act_of(cur.slug).title,
             "guide": _guide_json(cur),
         },
+        "side_guides": _side_guides(story, cur, st.completed, row["mode"]),
     })
 
 

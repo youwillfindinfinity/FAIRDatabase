@@ -204,3 +204,26 @@ def test_overlay_template_has_the_required_pieces():
     assert "toast(step.say)" not in html and "isOpen()" in html
     assert "<script src=" not in html and "innerHTML" not in html
     assert not re.search(r"\r", html)
+
+
+# --- side missions and the no-guide message ------------------------------------
+
+def test_state_lists_side_mission_guides_of_the_current_act(client, monkeypatch):
+    monkeypatch.setattr(demo_routes, "_session_context", _pfas_context([]))
+    data = client.get("/demo/api/state").get_json()
+    side = data["side_guides"]
+    assert [s["mission"] for s in side] == ["hashed-ids"]
+    assert side[0]["title"] and side[0]["steps"][0]["selector"] == "#pd-drawer-btn"
+    assert set(side[0]["steps"][0]) == {"page", "selector", "say", "action", "value"}
+
+
+def test_side_guides_skip_finished_side_missions(client, monkeypatch):
+    monkeypatch.setattr(demo_routes, "_session_context", _pfas_context(["hashed-ids"]))
+    assert client.get("/demo/api/state").get_json()["side_guides"] == []
+
+
+def test_overlay_has_the_no_guide_sentence_and_side_prefix():
+    html = (PLUGIN / "templates" / "pipeline_demo" / "_overlay.html").read_text(encoding="utf-8")
+    assert ("No step-by-step guide for this mission yet: the tools for this part of the demo "
+            "are still being built.") in html
+    assert "Side mission: " in html and "current-mission" in html
