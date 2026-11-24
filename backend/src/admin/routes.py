@@ -13,6 +13,7 @@ from flask import (
 )
 
 from src.auth.decorators import login_required
+from src.datasets.hidden import filter_hidden
 from .form import GrantsHandler, RoleAssignHandler, UserListHandler
 
 
@@ -92,6 +93,8 @@ def fl_dashboard():
             )
             cols = [d[0] for d in cur.description]
             budgets = [dict(zip(cols, r)) for r in cur.fetchall()]
+            visible = set(filter_hidden(cur, [b["table_name"] for b in budgets if b["table_name"]], g.user))
+            budgets = [b for b in budgets if not b["table_name"] or b["table_name"] in visible]
     except Exception:
         g.db.rollback()
         current_app.logger.exception("FL admin dashboard query failed")

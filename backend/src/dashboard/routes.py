@@ -29,6 +29,7 @@ from .helpers import (
 
 from config import Error
 from kernel import trace as kernel_trace
+from src.datasets.hidden import filter_hidden
 from src.datasets.names import names_in_use
 from src.exceptions import GenericExceptionHandler
 from src.auth.decorators import login_required
@@ -67,7 +68,9 @@ def _manageable_datasets(conn):
                     "WHERE owner_id = %s",
                     (user_id,),
                 )
-            return {row[0]: row[1] for row in cur.fetchall()}
+            found = {row[0]: row[1] for row in cur.fetchall()}
+            visible = set(filter_hidden(cur, list(found), user_id))
+            return {name: ds_id for name, ds_id in found.items() if name in visible}
     except Exception:
         conn.rollback()
         return {}

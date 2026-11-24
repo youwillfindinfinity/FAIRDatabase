@@ -13,6 +13,8 @@ from werkzeug.utils import secure_filename
 from flask import current_app
 from psycopg2 import sql
 
+from src.datasets.hidden import filter_hidden
+
 import secrets
 import time
 import os
@@ -24,7 +26,7 @@ def _clean_identifier(name):
     return "".join(c for c in name if c.isalnum() or c == "_")
 
 
-def filter_owned_tables(cur, tables, user_id, role):
+def _filter_owned_tables_unhidden(cur, tables, user_id, role):
     """Restrict ``tables`` to those owned by ``user_id`` for non-admin callers.
 
     ``tables`` is an iterable of physical table names in the ``_fd`` schema.
@@ -45,6 +47,11 @@ def filter_owned_tables(cur, tables, user_id, role):
         (user_id, tables),
     )
     return [row[0] for row in cur.fetchall()]
+
+
+def filter_owned_tables(cur, tables, user_id, role):
+    """Same rules as before, minus tables the demo hides from this user (every role, admin included)."""
+    return filter_hidden(cur, _filter_owned_tables_unhidden(cur, tables, user_id, role), user_id)
 
 
 def assert_can_modify_table(cur, table_name, user_id, role):
@@ -88,7 +95,7 @@ def assert_can_modify_dataset(cur, dataset_id, user_id, role):
         raise PermissionError("forbidden")
 
 
-def filter_readable_tables(cur, tables, user_id, role):
+def _filter_readable_tables_unhidden(cur, tables, user_id, role):
     """Restrict ``tables`` to those the caller is allowed to read row-level.
 
     - admin           : everything in the input list
@@ -122,6 +129,11 @@ def filter_readable_tables(cur, tables, user_id, role):
         )
         return [row[0] for row in cur.fetchall()]
     return []
+
+
+def filter_readable_tables(cur, tables, user_id, role):
+    """Same rules as before, minus tables the demo hides from this user (every role, admin included)."""
+    return filter_hidden(cur, _filter_readable_tables_unhidden(cur, tables, user_id, role), user_id)
 
 
 def assert_can_read_table(cur, table_name, user_id, role):
