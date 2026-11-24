@@ -2,7 +2,8 @@
 
 ``create_owned_dataset(cur, *, owner_id, name, columns, rows, patient_col, description,
 origin)`` never writes into an existing table; the caller commits. Rows are
-``[patient_id, *values]``. More helpers (hiding, dropping) are added by later tasks.
+``[patient_id, *values]``. ``register_hidden_tables`` and friends hide tables from dataset lists;
+``drop_datasets(cur, owner_id, main_tables)`` deletes the owner's named datasets (caller commits).
 """
 from src.datasets.hidden import clear as clear_hidden_tables, filter_hidden, hidden_tables_for, register_hidden_tables
 from src.datasets.purge import drop_datasets

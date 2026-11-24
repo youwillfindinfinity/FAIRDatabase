@@ -5,8 +5,9 @@ from src.datasets import purge
 
 
 class Cur:
-    def __init__(self, rows, budget_table=True, owner="u1"):
+    def __init__(self, rows, budget_table=True, owner="u1", foreign=()):
         self.rows, self.budget_table, self.owner = rows, budget_table, owner
+        self.foreign = set(foreign)                 # cleaned names another owner's row cleans to
         self.sql, self.params, self.last = [], [], []
 
     def execute(self, sql, params=()):
@@ -16,6 +17,9 @@ class Cur:
         if s.startswith("SELECT id, table_name, main_table FROM _fd.metadata_tables"):
             owner, wanted = params                  # the stub honours both parameters
             self.last = [r for r in self.rows if r[2] in wanted and owner == self.owner]
+        elif s.startswith("SELECT 1 FROM _fd.metadata_tables o"):
+            assert "o.owner_id IS DISTINCT FROM %s" in s and "regexp_replace" in s
+            self.last = [(1,)] if params[1] in self.foreign else []
         elif s.startswith("SELECT DISTINCT main_table"):
             self.last = [(m,) for m in sorted({r[2] for r in self.rows})]
         elif s.startswith("SELECT to_regclass('_fd.fl_epsilon_budget')"):
@@ -93,3 +97,26 @@ def test_budget_table_missing_is_fine():
 def test_drop_owned_datasets_takes_every_dataset_of_the_owner():
     cur = Cur(ROWS)
     assert purge.drop_owned_datasets(cur, "u1") == 2
+
+
+def test_a_table_another_owner_also_cleans_to_is_not_dropped(caplog):
+    cur = Cur([(1, "a-b_p1", "m")], foreign={"ab_p1"})
+    assert purge.drop_datasets(cur, "u1", ["m"]) == 0
+    assert not [s for s in cur.sql if s.startswith(("DROP", "DELETE"))]
+    assert "ab_p1" in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["user_roles", "metadata_tables", "t_p", "x_pN"])
+def test_names_without_the_chunk_suffix_are_never_dropped(raw):
+    cur = Cur([(1, raw, "m")])
+    with pytest.raises(ValueError):
+        purge.drop_datasets(cur, "u1", ["m"])
+    assert not [s for s in cur.sql if s.startswith(("DROP", "DELETE"))]
+
+
+def test_purge_skips_names_it_refuses_and_drops_the_rest(caplog):
+    rows = [(1, "caf\u00e9_p1", "m1"), (2, "!!!", "m2"), (3, "user_roles", "m3"), (4, "ok_p1", "m4")]
+    cur = Cur(rows)
+    assert purge.drop_owned_datasets(cur, "u1") == 1
+    assert [s for s in cur.sql if s.startswith("DROP TABLE")] == ['DROP TABLE IF EXISTS _fd."ok_p1"']
+    assert [p for s, p in zip(cur.sql, cur.params) if s.startswith("DELETE FROM _fd.metadata_tables")] == [([4],)]
