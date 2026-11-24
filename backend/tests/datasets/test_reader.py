@@ -66,3 +66,24 @@ def test_an_oversized_field_is_a_table_error_not_a_crash(tmp_path):
 def test_unsupported_extension(tmp_path):
     with pytest.raises(reader.TableError):
         reader.read_table(write(tmp_path, "x", "f.xlsx"))
+
+
+def test_unterminated_quote_is_a_table_error(tmp_path):
+    with pytest.raises(reader.TableError, match="could not be read"):
+        reader.read_table(write(tmp_path, 'id,a\nx,"unterminated\n1,2\n'))
+
+
+def test_cell_cap_counts_the_real_row_width(tmp_path):
+    # header has 2 columns but rows are 4 wide: 2 rows x 4 = 8 > 7 stops while reading
+    with pytest.raises(reader.TableError, match="cells"):
+        reader.read_table(write(tmp_path, "id,a\nx,1,2,3\ny,1,2,3\n"), max_cells=7)
+
+
+def test_missing_file_is_a_table_error(tmp_path):
+    with pytest.raises(reader.TableError, match="could not be opened"):
+        reader.read_table(tmp_path / "nope.csv")
+
+
+def test_delimiter_only_lines_are_skipped(tmp_path):
+    _, rows = reader.read_table(write(tmp_path, "id,a\n,\nx,1\n,\n"))
+    assert rows == [["x", "1"]]

@@ -35,15 +35,18 @@ def read_table(path, *, max_bytes=DEFAULT_MAX_BYTES, max_columns=DEFAULT_MAX_COL
     ext = path.suffix.lower()
     if ext not in (".csv", ".tsv"):
         raise TableError("Only .csv and .tsv files are supported.")
-    size = os.path.getsize(path)
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        raise TableError("The file could not be opened.") from exc
     if size > max_bytes:
         raise TableError(f"The file is {size} bytes; the limit is {max_bytes} bytes.")
     delimiter = "\t" if ext == ".tsv" else ","
-    header, rows = None, []
+    header, rows, cells = None, [], 0
     try:
         with open(path, newline="", encoding="utf-8-sig") as fh:
-            for row in csv.reader(_lines(fh), delimiter=delimiter):
-                if not row:
+            for row in csv.reader(_lines(fh), delimiter=delimiter, strict=True):
+                if not any(row):
                     continue
                 if header is None:
                     if len(row) > max_columns:
@@ -51,10 +54,13 @@ def read_table(path, *, max_bytes=DEFAULT_MAX_BYTES, max_columns=DEFAULT_MAX_COL
                     header = row
                     continue
                 rows.append(row)
+                cells += len(row)
                 if len(rows) > max_rows:
                     raise TableError(f"The file has more than {max_rows} rows.")
-                if len(rows) * len(header) > max_cells:
+                if cells > max_cells:
                     raise TableError(f"The file has more than {max_cells} cells (rows x columns).")
+    except OSError as exc:
+        raise TableError("The file could not be opened.") from exc
     except UnicodeDecodeError as exc:
         raise TableError("The file is not UTF-8 text; save it as UTF-8 CSV and try again.") from exc
     except csv.Error as exc:
