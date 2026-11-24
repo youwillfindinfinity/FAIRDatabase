@@ -28,6 +28,7 @@ from .helpers import (
 )
 
 from config import Error
+from kernel import trace as kernel_trace
 from src.exceptions import GenericExceptionHandler
 from src.auth.decorators import login_required
 from io import BytesIO
@@ -155,8 +156,20 @@ def upload():
                     )
                     pg_insert_data_rows(cur, schema, table,
                                         patient_col, rows, chunk, i)
+                    if i == 0:
+                        cur.execute(
+                            "SELECT id FROM _fd.metadata_tables WHERE table_name = %s "
+                            "ORDER BY id DESC LIMIT 1", (table,))
+                        first_dataset_id = cur.fetchone()[0]
 
             conn.commit()
+            # A no-op outside a demo session; recorded after the response, so after the commit.
+            kernel_trace.emit(
+                "intake.dataset_loaded",
+                plain=f"Uploaded your file: {len(rows)} rows and {len(header)} columns.",
+                technical={"dataset_id": first_dataset_id, "rows": len(rows), "columns": len(header)},
+                pillar="intake",
+            )
 
             os.remove(os.path.join(
                 current_app.config["UPLOAD_FOLDER"], filename))

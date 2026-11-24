@@ -1,0 +1,20 @@
+"""Dataset helpers for plugins: create a user's dataset safely, read an uploaded table.
+
+``create_owned_dataset(cur, *, owner_id, name, columns, rows, patient_col, description,
+origin)`` never writes into an existing table; the caller commits. Rows are
+``[patient_id, *values]``. More helpers (hiding, dropping) are added by later tasks.
+"""
+from src.datasets.loader import CreatedDataset, DatasetNameError, create_owned_dataset
+from src.datasets.reader import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_COLUMNS,
+    DEFAULT_MAX_CELLS,
+    DEFAULT_MAX_ROWS,
+    TableError,
+    read_table,
+)
+
+__all__ = [
+    "CreatedDataset", "DatasetNameError", "create_owned_dataset",
+    "TableError", "read_table", "DEFAULT_MAX_BYTES", "DEFAULT_MAX_COLUMNS", "DEFAULT_MAX_ROWS", "DEFAULT_MAX_CELLS",
+]
