@@ -29,6 +29,7 @@ from .helpers import (
 
 from config import Error
 from kernel import trace as kernel_trace
+from src.datasets.names import names_in_use
 from src.exceptions import GenericExceptionHandler
 from src.auth.decorators import login_required
 from io import BytesIO
@@ -146,6 +147,15 @@ def upload():
 
             with conn.cursor() as cur:
                 pg_ensure_schema_and_metadata(cur, schema)
+                # CREATE TABLE IF NOT EXISTS would write into (and re-policy) a table that
+                # belongs to someone else, so a name that is in use is refused. No exemption
+                # for admins.
+                if names_in_use(cur, main_table, len(chunks)):
+                    conn.rollback()
+                    os.remove(os.path.join(current_app.config["UPLOAD_FOLDER"], filename))
+                    message = (f"A dataset named {main_table} already exists; "
+                               "rename the file and try again")
+                    return jsonify({"status": "error", "message": message}), 409
                 for i, chunk in enumerate(chunks):
                     table = f"{main_table}_p{i+1}"
                     pg_create_data_table(
