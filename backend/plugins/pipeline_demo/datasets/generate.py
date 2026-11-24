@@ -15,6 +15,7 @@ import os
 import re
 from pathlib import Path
 
+from . import pfas
 from .model import GeneratedDataset, Site, SiteRef
 
 __all__ = [
@@ -25,9 +26,9 @@ __all__ = [
 DATASETS_DIR = Path(__file__).resolve().parent / "files"
 
 # key -> callable returning a GeneratedDataset; each generator task adds its line here.
-GENERATORS: dict = {}
+GENERATORS: dict = {"pfas_consortium": pfas.build}
 # key -> tuple of SiteRef in site order; same keys as GENERATORS (a test checks both).
-SITE_REFS: dict = {}
+SITE_REFS: dict = {"pfas_consortium": pfas.SITE_REFS}
 
 _verified: set = set()
 

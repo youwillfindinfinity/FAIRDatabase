@@ -1,0 +1,5 @@
+# Source: ChEBI via EBI OLS4 (https://www.ebi.ac.uk/ols4/), identifiers looked up on 2026-11-24; average masses from the ChEBI entries.
+# Licence: ChEBI is CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+# Columns: short name, ChEBI ID, molar mass in g/mol.
+PFOA	CHEBI:35549	414.06
+PFOS	CHEBI:39421	500.13
