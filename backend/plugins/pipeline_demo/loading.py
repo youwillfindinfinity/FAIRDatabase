@@ -80,26 +80,34 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
     """
     files = [(s, p) for s, p in _files(story) if s.role in roles]
     done = []
-    with db.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
-        have = _have(cur, session_id)
-        for site, path in files:
-            if site.name not in have:
-                done.append((site, _load_one(cur, session_id, owner_id, story, site, path)))
-    db.commit()
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
+            have = _have(cur, session_id)
+            for site, path in files:
+                if site.name not in have:
+                    done.append((site, _load_one(cur, session_id, owner_id, story, site, path)))
+        db.commit()
+    except Exception:
+        recorder._safe_rollback(db)      # no half-loaded session
+        raise
     return done
 
 
 @_failed_load_records_nothing
 def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
     """Load one site from its example file; False when this session already has it."""
-    with db.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
-        if site.name in _have(cur, session_id):
-            db.commit()
-            return False
-        _load_one(cur, session_id, owner_id, story, site, path)
-    db.commit()
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
+            if site.name in _have(cur, session_id):
+                db.commit()
+                return False
+            _load_one(cur, session_id, owner_id, story, site, path)
+        db.commit()
+    except Exception:
+        recorder._safe_rollback(db)
+        raise
     return True
 
 

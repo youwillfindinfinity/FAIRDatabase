@@ -24,10 +24,10 @@ class Cur:
 
 
 class DB:
-    def __init__(self, cur): self.cur, self.commits = cur, 0
+    def __init__(self, cur): self.cur, self.commits, self.rollbacks = cur, 0, 0
     def cursor(self): return self.cur
     def commit(self): self.commits += 1
-    def rollback(self): pass
+    def rollback(self): self.rollbacks += 1
 
 
 @pytest.fixture
@@ -179,3 +179,29 @@ def test_a_bad_file_on_disk_raises_a_plain_load_error(setup, tmp_path):
     generate._verified.add(("pfas_consortium", str(tmp_path)))
     with pytest.raises(loading.LoadError, match="could not be read"):
         loading.load_sites(DB(Cur()), 5, "u1", story, ("main", "party"))
+
+
+def test_a_second_site_failing_rolls_everything_back(setup, monkeypatch):
+    made, story = setup
+    real = loading.kd.create_owned_dataset
+
+    def second_fails(cur, **k):
+        if made:
+            raise loading.LoadError("second site failed")
+        return real(cur, **k)
+
+    monkeypatch.setattr(loading.kd, "create_owned_dataset", second_fails)
+    db = DB(Cur())
+    with pytest.raises(loading.LoadError):
+        loading.load_sites(db, 5, "u1", story, ("main", "party"))
+    assert db.rollbacks == 1 and db.commits == 0 and len(made) == 1
+
+
+def test_load_site_file_failure_rolls_back(setup, monkeypatch):
+    made, story = setup
+    monkeypatch.setattr(loading.kd, "create_owned_dataset", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("sql")))
+    site, path = loading._files(story)[0]
+    db = DB(Cur())
+    with pytest.raises(RuntimeError):
+        loading.load_site_file(db, 5, "u1", story, site, path)
+    assert db.rollbacks == 1 and db.commits == 0
