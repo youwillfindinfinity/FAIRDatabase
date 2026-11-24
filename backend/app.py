@@ -10,6 +10,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from supabase import create_client
 
 from config import Config, supabase_extension, limiter, get_db, teardown_db
+from kernel import cards as kernel_cards
 from kernel import overlays as kernel_overlays
 from kernel.loader import (
     discover_plugins,
@@ -306,6 +307,23 @@ def create_app(db_name=None):
                 continue
             shown.append(name)
         return {"plugin_overlays": shown}
+
+    _missing_cards = set()
+
+    @app.context_processor
+    def inject_dashboard_cards():
+        shown = []
+        for name in kernel_cards.active():
+            try:
+                app.jinja_env.get_template(name)
+            except Exception as exc:  # noqa: BLE001 — a broken card must not break the dashboard
+                if name not in _missing_cards:
+                    _missing_cards.add(name)
+                    app.logger.warning("Dashboard card %s could not be loaded (%s); skipped",
+                                       name, type(exc).__name__)
+                continue
+            shown.append(name)
+        return {"dashboard_cards": shown}
 
     @app.errorhandler(GenericExceptionHandler)
     def handle_generic_exception(e):

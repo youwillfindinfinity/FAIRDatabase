@@ -16,7 +16,7 @@ from flask import (
     url_for,
 )
 
-from kernel import audit, guests, overlays, trace
+from kernel import audit, cards as kernel_cards, guests, overlays, trace
 from kernel.auth import login_required
 from kernel.trace import PILLARS
 
@@ -63,6 +63,21 @@ def _session_context():
         session.pop("demo_session_id", None)
         return None
     return row, story, recorder.completed_missions(g.db, session_id)
+
+
+def _demo_session_open():
+    try:
+        return _session_context() is not None
+    except Exception:  # noqa: BLE001 — the card must never break the dashboard
+        return False
+
+
+@routes.app_context_processor
+def _demo_template_context():
+    return {"demo_session_open": _demo_session_open}
+
+
+kernel_cards.register("pipeline_demo/_dashboard_card.html", lambda: bool(session.get("user")))
 
 
 def _warn_guest_mode_mismatch():

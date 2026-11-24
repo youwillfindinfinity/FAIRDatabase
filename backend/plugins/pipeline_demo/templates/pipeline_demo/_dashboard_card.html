@@ -1,0 +1,15 @@
+<div class="col-12 pd-dashboard-card">
+  <div style="background:#fff;color:#111;border:1px solid #9aa3ad;border-left:6px solid #1f6feb;border-radius:8px;padding:14px 16px">
+    <h5 style="color:#111;margin:0 0 4px">Start the guided demo</h5>
+    <p style="color:#111;margin:0 0 8px">
+      Take a dataset from messy spreadsheets to a shared model in 15 to 30 minutes, across four pillars:
+      <strong>GDPR</strong>, <strong>FAIR</strong>, <strong>Standardisation</strong> and
+      <strong>Federated learning</strong>. Ready-made synthetic data, or your own file on your own computer.
+    </p>
+    {% if demo_session_open() %}
+      <a href="/demo/board" role="button" class="btn btn-primary-custom">Resume your story</a>
+    {% else %}
+      <a href="/demo/stories" role="button" class="btn btn-primary-custom">Start the guided demo</a>
+    {% endif %}
+  </div>
+</div>

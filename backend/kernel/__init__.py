@@ -8,6 +8,7 @@ plugin code. See ``docs/PLUGIN_GUIDE.md`` §2 for the full surface and
 from . import (
     audit,
     auth,
+    cards,
     crypto,
     datasets,
     db,
@@ -27,6 +28,7 @@ from .plugin import Plugin
 __all__ = [
     "audit",
     "auth",
+    "cards",
     "crypto",
     "datasets",
     "db",
