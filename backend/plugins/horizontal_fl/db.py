@@ -177,3 +177,8 @@ def purge_round_weights(conn, task_id: str) -> None:
             (task_id,),
         )
     conn.commit()
+
+
+def purge_user_tasks(cur, user_id) -> None:
+    """Guest purge hook: the user's tasks; children cascade."""
+    cur.execute("DELETE FROM _fd.fl_tasks WHERE created_by = %s", (user_id,))

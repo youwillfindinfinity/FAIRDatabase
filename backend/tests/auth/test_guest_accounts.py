@@ -142,7 +142,8 @@ def test_purge_treats_an_already_deleted_account_as_done():
     assert db.commits == 1
 
 
-def test_purge_expired_guests_counts_successes_and_continues_after_a_failure():
+def test_purge_expired_guests_counts_successes_and_continues_after_a_failure(monkeypatch):
+    monkeypatch.setattr(guest, "drop_owned_datasets", lambda cur, uid: 0)  # the stub DB answers every SELECT with user rows
     db = FakeDB(rows=[("u1",), ("u2",)])
     admin = FakeAdmin()
     original = guest.purge_guest
@@ -188,3 +189,24 @@ def test_hooks_register_once():
 )
 def test_safe_next_only_allows_local_paths(value, expected):
     assert guest.safe_next(value, default="/demo/") == expected
+
+
+def test_purge_drops_owned_datasets_before_deleting_the_role(monkeypatch):
+    order = []
+    monkeypatch.setattr(guest, "drop_owned_datasets", lambda cur, uid: order.append(("drop", uid)) or 0)
+    guest.register_purge_hook(lambda cur, uid: order.append(("hook", uid)))
+    db = FakeDB()
+    guest.purge_guest(FakeAdmin(), db, "u1")
+    assert order == [("hook", "u1"), ("drop", "u1")]
+    assert db.commits == 1
+
+
+def test_a_failing_drop_rolls_everything_back(monkeypatch):
+    def boom(cur, uid):
+        raise RuntimeError("drop failed")
+
+    monkeypatch.setattr(guest, "drop_owned_datasets", boom)
+    admin, db = FakeAdmin(), FakeDB()
+    with pytest.raises(RuntimeError):
+        guest.purge_guest(admin, db, "u1")
+    assert db.commits == 0 and db.rollbacks == 1 and admin.deleted == []

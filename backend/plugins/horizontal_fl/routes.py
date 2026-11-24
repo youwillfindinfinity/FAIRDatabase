@@ -32,7 +32,7 @@ from flask import (
 from kernel import dp_budget
 from kernel import env as kernel_env
 from kernel.auth import login_required
-from kernel.guests import tester_arch_error, tester_cap_error, tester_task_limit_error
+from kernel.guests import on_purge, tester_arch_error, tester_cap_error, tester_task_limit_error
 from kernel.rbac import assert_can_modify_dataset
 from kernel.crypto import decrypt_weights
 from kernel.privacy import (
@@ -45,6 +45,7 @@ from kernel.privacy import (
 from . import db as fl_db
 
 routes = Blueprint("horizontal_fl_routes", __name__)
+on_purge(fl_db.purge_user_tasks)
 _log = logging.getLogger(__name__)
 
 

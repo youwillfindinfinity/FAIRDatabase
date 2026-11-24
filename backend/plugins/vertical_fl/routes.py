@@ -18,13 +18,14 @@ from flask import Blueprint, g, jsonify, request
 
 from kernel.auth import login_required
 from kernel.guests import (
-    tester_arch_error, tester_cap_error, tester_task_limit_error, tester_task_types_error,
+    on_purge, tester_arch_error, tester_cap_error, tester_task_limit_error, tester_task_types_error,
 )
 from kernel.rbac import assert_can_modify_dataset
 
 from . import db as vfl_db
 
 routes = Blueprint("vertical_fl_routes", __name__)
+on_purge(vfl_db.purge_user_tasks)
 
 
 def _load_task_authorized(task_id):

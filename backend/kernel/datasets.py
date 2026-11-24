@@ -5,6 +5,7 @@ origin)`` never writes into an existing table; the caller commits. Rows are
 ``[patient_id, *values]``. More helpers (hiding, dropping) are added by later tasks.
 """
 from src.datasets.hidden import clear as clear_hidden_tables, filter_hidden, hidden_tables_for, register_hidden_tables
+from src.datasets.purge import drop_datasets
 from src.datasets.loader import CreatedDataset, DatasetNameError, create_owned_dataset
 from src.datasets.reader import (
     DEFAULT_MAX_BYTES,
@@ -16,6 +17,7 @@ from src.datasets.reader import (
 )
 
 __all__ = [
+    "drop_datasets",
     "clear_hidden_tables", "filter_hidden", "hidden_tables_for", "register_hidden_tables",
     "CreatedDataset", "DatasetNameError", "create_owned_dataset",
     "TableError", "read_table", "DEFAULT_MAX_BYTES", "DEFAULT_MAX_COLUMNS", "DEFAULT_MAX_ROWS", "DEFAULT_MAX_CELLS",

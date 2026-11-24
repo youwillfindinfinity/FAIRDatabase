@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 from flask import g, session
 
+from src.datasets.purge import drop_owned_datasets
+
 __all__ = [
     "GUEST_EMAIL_DOMAIN",
     "active_guest_count",
@@ -155,6 +157,7 @@ def purge_guest(auth_admin, db, user_id) -> None:
         with db.cursor() as cur:
             for hook in list(_purge_hooks):
                 hook(cur, user_id)
+            drop_owned_datasets(cur, user_id)
             cur.execute("DELETE FROM _fd.user_roles WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM _fd.guest_accounts WHERE user_id = %s", (user_id,))
         _delete_account(auth_admin, user_id)

@@ -291,3 +291,8 @@ def get_latest_top_weights(conn, task_id: str) -> Optional[dict]:
         )
         row = cur.fetchone()
         return row[0] if row else None
+
+
+def purge_user_tasks(cur, user_id) -> None:
+    """Guest purge hook: the user's tasks; children cascade."""
+    cur.execute("DELETE FROM _fd.vfl_tasks WHERE created_by = %s", (user_id,))
