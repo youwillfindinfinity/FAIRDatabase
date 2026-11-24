@@ -46,12 +46,12 @@ routes = Blueprint("dashboard_routes", __name__)
 
 def _manageable_datasets(conn):
     """Return ``{table_name: dataset_id}`` for datasets the caller can manage
-    grants on. Admins see everything; curators and testers see only their own
-    datasets; everyone else gets an empty mapping.
+    grants on. Admins see everything; curators see only their own datasets;
+    everyone else (testers included) gets an empty mapping.
     """
     role = getattr(g, "role", None)
     user_id = getattr(g, "user", None)
-    if role not in ("admin", "curator", "tester") or not user_id:
+    if role not in ("admin", "curator") or not user_id:
         return {}
     try:
         with conn.cursor() as cur:

@@ -14,7 +14,7 @@ from flask import (
 import requests
 
 from src.auth.decorators import login_required
-from src.dashboard.helpers import assert_can_read_table
+from src.dashboard.helpers import assert_can_read_table, filter_readable_tables
 from .helpers import (
     call_visualization_edge_function,
     validate_table_exists,
@@ -22,6 +22,46 @@ from .helpers import (
 )
 
 routes = Blueprint("visualization_routes", __name__)
+
+
+def _scope_stats_to_tester(conn, stats_data):
+    """Keep only the caller's own datasets in a stats payload when they are a tester.
+
+    The edge function and the DB fallback both list every dataset, so a tester's view
+    is cut down to the tables they own and the totals are recomputed from those.
+    Returns None when nothing is left or the ownership lookup fails (fail closed).
+    Other roles get ``stats_data`` unchanged.
+    """
+    if g.role != "tester" or not stats_data:
+        return stats_data
+    try:
+        tables = stats_data.get("tables") or []
+        with conn.cursor() as cur:
+            own = set(filter_readable_tables(
+                cur, [t["name"] for t in tables], g.user, g.role))
+    except Exception as e:
+        current_app.logger.error(f"Could not scope dataset stats to the tester: {e}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return None
+    kept = [t for t in tables if t["name"] in own]
+    if not kept:
+        return None
+    rows = sum(t["rows"] for t in kept)
+    return {
+        **stats_data,
+        "tables": kept,
+        "metadata": [m for m in (stats_data.get("metadata") or [])
+                     if m.get("table_name") in own],
+        "summary": {
+            "total_datasets": len(kept),
+            "total_rows": rows,
+            "total_columns": sum(t["columns"] for t in kept),
+            "avg_rows": round(rows / len(kept)),
+        },
+    }
 
 
 @routes.route("/")
@@ -78,6 +118,8 @@ def visualization():
                 }
         except Exception as e:
             current_app.logger.error(f"DB fallback also failed: {e}")
+
+    stats_data = _scope_stats_to_tester(g.db, stats_data)
 
     if not stats_data:
         flash("No datasets available. Please upload some data first.", "info")
@@ -196,6 +238,8 @@ def dataset_visualization(table_name):
                 }
         except Exception as e:
             current_app.logger.error(f"DB fallback also failed: {e}")
+
+    stats_data = _scope_stats_to_tester(conn, stats_data)
 
     # call Edge Function to get visualization data
     viz_data = None
