@@ -1,6 +1,7 @@
 """Which pages a tester may open (no database).
 
-Only the role gate is checked: an opened route must not answer 403 (it may
+The tester client is a temporary guest account (session ``is_guest``); a registered
+tester keeps visualizer access to the role-less pages. Only the role gate is checked: an opened route must not answer 403 (it may
 answer 302/400/404/500 because the stub database has no data), and every
 route that must stay closed to testers must answer 403. A second pass
 confirms visualizers are unchanged.
@@ -107,12 +108,16 @@ def _stub_db(monkeypatch):
     monkeypatch.setattr(app_module, "get_db", lambda *a, **kw: _DB())
 
 
-def _as(client, monkeypatch, role):
+def _as(client, monkeypatch, role, guest=False):
     monkeypatch.setattr(decorators, "_load_role", lambda _uid: role)
+    monkeypatch.setattr(decorators, "get_db", lambda: object())
+    monkeypatch.setattr(decorators, "guest_is_active", lambda db, uid: True)
     with client.session_transaction() as s:
         s.clear()
         s["user"] = str(uuid.uuid4())
         s["email"] = f"{role}@test.com"
+        if guest:
+            s["is_guest"] = True
 
 
 def _status(client, method, path):
@@ -121,13 +126,34 @@ def _status(client, method, path):
 
 @pytest.mark.parametrize("method,path", OPEN_FOR_TESTERS)
 def test_tester_is_let_in(client, monkeypatch, method, path):
-    _as(client, monkeypatch, "tester")
+    _as(client, monkeypatch, "tester", guest=True)
     assert _status(client, method, path) != 403, f"tester refused at {method} {path}"
 
 
 @pytest.mark.parametrize("method,path", CLOSED_FOR_TESTERS)
 def test_tester_stays_out(client, monkeypatch, method, path):
+    _as(client, monkeypatch, "tester", guest=True)
+    assert _status(client, method, path) == 403, f"tester let into {method} {path}"
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/visualization/"),
+    ("GET", "/fl/ui"),
+])
+def test_registered_tester_keeps_visualizer_pages(client, monkeypatch, method, path):
     _as(client, monkeypatch, "tester")
+    assert _status(client, method, path) != 403, f"registered tester refused at {method} {path}"
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/admin/users"),
+    ("GET", "/admin/datasets/1/grants"),
+    ("POST", "/admin/datasets/1/grants"),
+    ("POST", "/admin/datasets/1/grants/some-user/revoke"),
+])
+@pytest.mark.parametrize("guest", [False, True])
+def test_tester_never_reaches_admin_or_grants(client, monkeypatch, method, path, guest):
+    _as(client, monkeypatch, "tester", guest=guest)
     assert _status(client, method, path) == 403, f"tester let into {method} {path}"
 
 

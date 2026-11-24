@@ -36,11 +36,14 @@ def login_required(*allowed_roles):
     """Protect a route by checking for a logged-in user (and optional role).
 
     Usage:
-        @login_required()                      -> any authenticated user except testers
+        @login_required()                      -> any authenticated user
         @login_required("admin", "curator")    -> only listed roles; otherwise 403
 
-    Testers (the role of guest accounts and promoted users) are denied every route that does
-    not list ``"tester"``.
+    Tester rule: a route that lists ``"tester"`` admits testers. A route open to any
+    signed-in user (no roles listed) admits a registered tester, who keeps everything a
+    visualizer had, but not a temporary guest account (session ``is_guest``). Every other
+    route refuses testers. The legacy ``guest`` role (rows from an earlier version, none
+    deployed, kept for safety) is refused everywhere.
 
     Unauthenticated callers are redirected to the landing page. Sets
     ``g.user`` (uuid) and ``g.role`` (str) for the duration of the request.
@@ -63,8 +66,11 @@ def login_required(*allowed_roles):
             g.user = session["user"]
             if "role" not in g:
                 g.role = _load_role(g.user)
-            if g.role == "tester" and "tester" not in allowed_roles:
+            if g.role == "guest":
                 abort(403)
+            if g.role == "tester" and "tester" not in allowed_roles:
+                if allowed_roles or session.get("is_guest"):
+                    abort(403)
             if allowed_roles and g.role not in allowed_roles:
                 abort(403)
             return f(*args, **kwargs)

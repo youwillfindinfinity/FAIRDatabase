@@ -72,7 +72,7 @@ def _manageable_datasets(conn):
 
 
 @routes.route("/")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def dashboard():
     user_email = session["email"]
     return (
@@ -660,7 +660,7 @@ def table_preview():
 
 
 @routes.route("/return_to_dashboard")
-@login_required()
+@login_required("admin", "curator", "accessor", "visualizer", "tester")
 def return_to_dashboard():
     """
     Route to return the user to the dashboard and reset session flags related
