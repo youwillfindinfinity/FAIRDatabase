@@ -138,9 +138,9 @@ def test_a_very_long_example_path_is_a_400_not_a_crash(client, monkeypatch):
 class LCur:
     description = []
 
-    def execute(self, *a, **k): pass
+    def execute(self, sql, *a, **k): self.regclass = "to_regclass" in sql
     def fetchall(self): return []
-    def fetchone(self): return None
+    def fetchone(self): return ("_fd.pipeline_demo_datasets",) if getattr(self, "regclass", False) else None
     def __enter__(self): return self
     def __exit__(self, *a): return False
 
@@ -220,8 +220,7 @@ def test_a_load_error_is_a_plain_message_not_a_500(client, monkeypatch, path, ex
     with client.session_transaction() as s:
         flashed = [m for _, m in s.get("_flashes", [])]
     assert flashed and "Traceback" not in flashed[0]
-    if isinstance(exc, loading.LoadError):
-        assert str(exc) in flashed[0]
+    assert "disk full" not in flashed[0]            # details go to the log, not to the page
 
 
 def test_use_example_load_error_is_a_plain_message(client, monkeypatch):
@@ -257,3 +256,65 @@ def test_the_panel_has_the_guide_hooks(client, monkeypatch):
         {"site": "St. Elara Hospital", "role": "main", "table_name": "t", "dataset_id": 7, "first_table": "t_p1"}])
     html = client.get("/demo/board").get_data(as_text=True)
     assert 'data-guide="review-identifiers"' in html and 'data-guide="add-site"' in html
+
+
+NOT_PREPARED = "The demo files could not be prepared on this server; ask an admin."
+NOT_SET_UP = "Demo data loading is not set up on this database yet; ask an admin."
+
+
+def _flashes(client):
+    with client.session_transaction() as s:
+        return [m for _, m in s.get("_flashes", [])]
+
+
+def test_board_survives_files_that_cannot_be_prepared(client, monkeypatch):
+    in_session(monkeypatch)
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [])
+
+    def boom(key):
+        raise generate.MaterialiseError("cannot write /srv/secret/path")
+
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised", boom)
+    r = client.get("/demo/board")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and NOT_PREPARED in html and "/srv/secret" not in html
+
+
+def test_board_survives_an_oserror_too(client, monkeypatch):
+    in_session(monkeypatch)
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [])
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised",
+                        lambda key: (_ for _ in ()).throw(OSError("denied")))
+    assert client.get("/demo/board").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/demo/datasets/load", "/demo/datasets/add-site"])
+def test_a_missing_marker_table_gives_a_plain_message(client, monkeypatch, path):
+    in_session(monkeypatch)
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [{"role": "main"}])
+    monkeypatch.setattr(loading, "load_sites", lambda *a, **k: (_ for _ in ()).throw(loading.NotSetUp(NOT_SET_UP)))
+    r = client.post(path)
+    assert r.status_code == 302 and _flashes(client) == [NOT_SET_UP]
+
+
+def test_use_example_with_unpreparable_files_is_not_an_unknown_file(client, monkeypatch):
+    in_session(monkeypatch)
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised",
+                        lambda key: (_ for _ in ()).throw(generate.MaterialiseError("no space /srv/x")))
+    r = client.post("/demo/datasets/use-example", data={"example": "pfas_consortium/st_elara_hospital.csv"})
+    assert r.status_code == 302
+    flashed = _flashes(client)
+    assert flashed == [NOT_PREPARED]
+
+
+@pytest.mark.parametrize("mode, guest, shows_paths", [("local", False, True), ("hosted", False, False),
+                                                      ("local", True, False)])
+def test_full_paths_only_in_local_mode(client, monkeypatch, tmp_path, mode, guest, shows_paths):
+    in_session(monkeypatch)
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", mode)
+    monkeypatch.setattr(demo_routes.guests, "is_guest_account", lambda: guest)
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised", lambda key: [])
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [])
+    html = client.get("/demo/board").get_data(as_text=True)
+    assert "st_elara_hospital.csv" in html
+    assert (str(tmp_path) in html) is shows_paths

@@ -106,3 +106,29 @@ def test_the_marker_lookup_checks_session_and_owner(client):
     # server-side session, never from the request
     assert client.get("/demo/datasets/7/identifiers?session_id=1&session=1").status_code == 200
     assert client.post("/demo/datasets/7/identifiers", data={"reviewed": "on", "session_id": "1"}).status_code == 302
+
+
+def test_a_database_error_looking_up_the_dataset_is_a_flash_not_a_500(client, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(loading, "dataset_in_session", boom)
+    r = client.get("/demo/datasets/7/identifiers")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/demo/board")
+
+
+def test_the_page_has_a_real_required_checkbox_and_no_hidden_reviewed(client):
+    html = client.get("/demo/datasets/7/identifiers").get_data(as_text=True)
+    assert 'type="checkbox"' in html and 'name="reviewed"' in html and "required" in html
+    assert 'type="hidden" name="reviewed"' not in html
+
+
+def test_the_event_is_emitted_only_the_first_time(client, monkeypatch):
+    seen = []
+    trace.add_listener(seen.append)
+    monkeypatch.setattr(loading, "identifiers_already_reviewed", lambda cur, sid, did: True)
+    try:
+        r = client.post("/demo/datasets/7/identifiers", data={"reviewed": "on"})
+    finally:
+        trace.remove_listener(seen.append)
+    assert r.status_code == 302
+    assert [e for e in seen if e.event == "intake.identifiers_reviewed"] == []

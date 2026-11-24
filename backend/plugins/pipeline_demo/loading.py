@@ -15,13 +15,28 @@ from . import recorder
 from .datasets import generate
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
-           "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits"]
+           "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
+           "NotSetUp", "identifiers_already_reviewed"]
 
 _MARKER = "_fd.pipeline_demo_datasets"
 
 
 class LoadError(ValueError):
     """The demo files could not be prepared or read; the message is plain and safe to show."""
+
+
+class NotSetUp(LoadError):
+    """The marker table is missing (an older database whose boot migration did not apply)."""
+
+
+NOT_SET_UP = "Demo data loading is not set up on this database yet; ask an admin."
+
+
+def _marker_exists(cur) -> bool:
+    """Checked on every call, never cached: an admin may apply the migration while the app runs."""
+    cur.execute("SELECT to_regclass(%s)", (_MARKER,))
+    row = cur.fetchone()
+    return bool(row and row[0])
 
 
 def _failed_load_records_nothing(fn):
@@ -83,6 +98,8 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
     done = []
     try:
         with db.cursor() as cur:
+            if not _marker_exists(cur):
+                raise NotSetUp(NOT_SET_UP)
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
             have = _have(cur, session_id)
             for site, path in files:
@@ -100,6 +117,8 @@ def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
     """Load one site from its example file; False when this session already has it."""
     try:
         with db.cursor() as cur:
+            if not _marker_exists(cur):
+                raise NotSetUp(NOT_SET_UP)
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
             if site.name in _have(cur, session_id):
                 db.commit()
@@ -115,6 +134,8 @@ def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
 def session_datasets(db, session_id) -> list:
     """The session's datasets: site, role, main table name, first dataset id and first chunk table."""
     with db.cursor() as cur:
+        if not _marker_exists(cur):
+            return []
         cur.execute(
             f"SELECT d.site, d.role, d.table_name, d.dataset_id, m.table_name FROM {_MARKER} d "
             "JOIN _fd.metadata_tables m ON m.id = d.dataset_id WHERE d.session_id = %s "
@@ -142,6 +163,8 @@ def demo_main_tables(cur, owner_id) -> list:
 
 def drop_user_demo_datasets(cur, owner_id) -> int:
     """Drop the demo datasets of a user (not their other datasets). Call before deleting sessions."""
+    if not _marker_exists(cur):
+        return 0
     return kd.drop_datasets(cur, owner_id, demo_main_tables(cur, owner_id))
 
 
@@ -165,7 +188,7 @@ def identifier_hits(cur, owner_id, main_table) -> list:
         "SELECT table_name FROM _fd.metadata_tables WHERE main_table = %s AND owner_id = %s ORDER BY id",
         (main_table, owner_id),
     )
-    hits = []
+    hits, seen = [], set()
     for (chunk,) in cur.fetchall():
         if not _SAFE.match(chunk):
             raise ValueError(f"unsafe table name {chunk!r}")
@@ -177,5 +200,18 @@ def identifier_hits(cur, owner_id, main_table) -> list:
             raise ValueError("unsafe column name")
         cols = ", ".join(f'"{h}"' for h in headers)
         cur.execute(f'SELECT {cols} FROM _fd."{chunk}" LIMIT {SAMPLE_ROWS}')
-        hits += privacy.detect_identifier_columns(headers, cur.fetchall())
+        for hit in privacy.detect_identifier_columns(headers, cur.fetchall()):
+            if (hit.column, hit.kind) not in seen:       # wide datasets repeat the key columns per chunk
+                seen.add((hit.column, hit.kind))
+                hits.append(hit)
     return hits
+
+
+def identifiers_already_reviewed(cur, session_id, dataset_id) -> bool:
+    """True when this session already recorded the review of this dataset."""
+    cur.execute(
+        "SELECT 1 FROM _fd.pipeline_demo_events WHERE session_id = %s AND event = %s "
+        "AND technical->>'dataset_id' = %s LIMIT 1",
+        (session_id, "intake.identifiers_reviewed", str(dataset_id)),
+    )
+    return cur.fetchone() is not None

@@ -5,7 +5,9 @@
     <span class="pd-tag" style="color:#111;border:1px solid #111;border-radius:4px;padding:0 4px;margin-left:6px">Synthetic data</span>
     {% set main_loaded = datasets|selectattr("role", "in", ["main", "party"])|list %}
     {% set held = datasets|selectattr("role", "equalto", "held_back")|list %}
-    {% if not main_loaded %}
+    {% if files_error %}
+      <p class="mt-2 mb-0" role="alert" style="color:#111">The demo files could not be prepared on this server; ask an admin.</p>
+    {% elif not main_loaded %}
       <form method="post" action="{{ url_for('pipeline_demo_routes.load_datasets') }}" class="mt-2">{{ csrf_input() }}
         <button type="submit" class="btn btn-primary-custom" data-guide="load-data">Load the data</button>
         <span class="ms-2" style="color:#111">All sites at once. The data is synthetic (made up, no real people) and only you can see it.</span>

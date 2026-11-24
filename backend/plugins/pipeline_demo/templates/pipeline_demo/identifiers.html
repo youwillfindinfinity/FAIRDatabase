@@ -12,7 +12,7 @@
   <p><strong>direct</strong>: identifies someone on its own. <strong>quasi</strong>: identifies in combination with other columns.
      <strong>special</strong>: a sensitive category (GDPR article 9).</p>
   <form method="post" action="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=dataset_id) }}">{{ csrf_input() }}
-    <input type="hidden" name="reviewed" value="on">
+    <p><label><input type="checkbox" name="reviewed" value="on" required> I have looked at the columns listed above.</label></p>
     <button type="submit" class="btn btn-primary-custom" data-guide="confirm-identifiers">I have reviewed these columns</button>
   </form>
 </div>

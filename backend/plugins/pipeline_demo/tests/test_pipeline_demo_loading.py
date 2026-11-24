@@ -10,15 +10,23 @@ from plugins.pipeline_demo.story import load_stories
 class Cur:
     def __init__(self, have=()):
         self.have, self.sql, self.params, self.last = list(have), [], [], []
+        self.missing, self.preset = False, None
 
     def execute(self, sql, params=()):
         s = " ".join(sql.split())
         self.sql.append(s)
         self.params.append(params)
-        if s.startswith("SELECT site FROM"):          # other statements keep the rows a test preset
+        if self.missing and "pipeline_demo_datasets" in s and not s.startswith("SELECT to_regclass"):
+            raise RuntimeError('relation "_fd.pipeline_demo_datasets" does not exist')
+        if s.startswith("SELECT to_regclass"):
+            self.last = [(None,)] if self.missing else [("_fd.pipeline_demo_datasets",)]
+        elif self.preset is not None:
+            self.last = self.preset
+        elif s.startswith("SELECT site FROM"):          # other statements keep the rows a test preset
             self.last = [(h,) for h in self.have]
 
     def fetchall(self): return list(self.last)
+    def fetchone(self): return self.last[0] if self.last else None
     def __enter__(self): return self
     def __exit__(self, *a): return False
 
@@ -105,12 +113,12 @@ def test_hidden_provider_hides_tables_of_other_owners_only():
 
 def test_drop_user_demo_datasets_uses_markers(monkeypatch):
     cur = Cur()
-    cur.last = [("t1",), ("t2",)]
+    cur.preset = [("t1",), ("t2",)]
     seen = {}
     monkeypatch.setattr(loading.kd, "drop_datasets", lambda c, owner, tables: seen.update(owner=owner, tables=tables) or 2)
     assert loading.drop_user_demo_datasets(cur, "u1") == 2
     assert seen == {"owner": "u1", "tables": ["t1", "t2"]}
-    assert "SELECT DISTINCT table_name FROM _fd.pipeline_demo_datasets WHERE owner_id" in cur.sql[0]
+    assert "SELECT DISTINCT table_name FROM _fd.pipeline_demo_datasets WHERE owner_id" in cur.sql[1]
 
 
 def test_a_failing_load_discards_the_events_of_the_request(setup, monkeypatch):
@@ -205,3 +213,41 @@ def test_load_site_file_failure_rolls_back(setup, monkeypatch):
     with pytest.raises(RuntimeError):
         loading.load_site_file(db, 5, "u1", story, site, path)
     assert db.rollbacks == 1 and db.commits == 0
+
+
+def test_a_missing_marker_table_is_a_plain_error_and_loads_nothing(setup):
+    made, story = setup
+    cur = Cur()
+    cur.missing = True
+    db = DB(cur)
+    with pytest.raises(loading.NotSetUp):
+        loading.load_sites(db, 5, "u1", story, ("main",))
+    assert made == [] and db.commits == 0
+    site, path = loading._files(story)[0]
+    with pytest.raises(loading.NotSetUp):
+        loading.load_site_file(db, 5, "u1", story, site, path)
+
+
+def test_session_datasets_and_drop_tolerate_a_missing_marker_table():
+    cur = Cur()
+    cur.missing = True
+    assert loading.session_datasets(DB(cur), 5) == []
+    assert loading.drop_user_demo_datasets(cur, "u1") == 0
+
+
+def test_identifier_hits_are_deduplicated_across_chunks(monkeypatch):
+    class C:
+        def __init__(self): self.q, self.last = [], []
+        def execute(self, sql, params=()):
+            s = " ".join(sql.split())
+            if s.startswith("SELECT table_name FROM _fd.metadata_tables"):
+                self.last = [("t_p1",), ("t_p2",)]
+            elif "information_schema" in s:
+                self.last = [("rowid_x",), ("full_name",)]
+            else:
+                self.last = [("Anna", "x")]
+        def fetchall(self): return self.last
+    monkeypatch.setattr(loading.privacy, "detect_identifier_columns",
+                        lambda h, rows: [loading.privacy.IdentifierHit("full_name", "direct", "r")])
+    hits = loading.identifier_hits(C(), "u", "t")
+    assert [h.column for h in hits] == ["full_name"]

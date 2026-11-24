@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 import click
+from werkzeug.exceptions import HTTPException
 from flask import (
     Blueprint,
     abort,
@@ -193,6 +194,20 @@ def _require_data_role():
         abort(403, description="Start a story first; that gives you tester rights")
 
 
+NOT_PREPARED = "The demo files could not be prepared on this server; ask an admin."
+
+
+def _load_failed(exc):
+    """Flash a plain message for a failed load; the detail (it may hold server paths) goes to the log."""
+    recorder._safe_rollback(g.db)
+    if isinstance(exc, loading.NotSetUp):
+        flash(str(exc), "warning")
+    else:
+        _log.warning("loading the demo data failed: %s", exc)
+        flash(NOT_PREPARED, "warning")
+    return _board()
+
+
 def _board():
     return redirect(url_for("pipeline_demo_routes.board"))
 
@@ -211,9 +226,7 @@ def _load(roles, need_main=False):
     try:
         created = loading.load_sites(g.db, row["id"], g.user, story, roles)
     except loading.LoadError as exc:
-        recorder._safe_rollback(g.db)
-        flash(str(exc), "warning")
-        return _board()
+        return _load_failed(exc)
     except Exception:  # noqa: BLE001 — a plain message, the detail goes to the log
         recorder._safe_rollback(g.db)
         _log.exception("loading the demo data failed")
@@ -247,6 +260,9 @@ def use_example():
     try:
         if story.dataset in datasets_generate.GENERATORS:
             datasets_generate.ensure_materialised(story.dataset)
+    except (datasets_generate.MaterialiseError, OSError) as exc:
+        return _load_failed(exc)
+    try:
         path = datasets_generate.resolve_example(request.form.get("example", ""))
     except (ValueError, OSError):
         abort(400, description="Unknown example file")
@@ -257,9 +273,7 @@ def use_example():
     try:
         done = loading.load_site_file(g.db, row["id"], g.user, story, match[0], path)
     except loading.LoadError as exc:
-        recorder._safe_rollback(g.db)
-        flash(str(exc), "warning")
-        return _board()
+        return _load_failed(exc)
     except Exception:  # noqa: BLE001
         recorder._safe_rollback(g.db)
         _log.exception("loading the example file failed")
@@ -277,25 +291,32 @@ def dataset_identifiers(dataset_id):
     if ctx is None:
         return redirect(url_for("pipeline_demo_routes.start"))
     row, story, _ = ctx
-    with g.db.cursor() as cur:
-        main = loading.dataset_in_session(cur, row["id"], g.user, dataset_id)
-        if main is None:
-            abort(404)
-        try:
+    try:
+        with g.db.cursor() as cur:
+            main = loading.dataset_in_session(cur, row["id"], g.user, dataset_id)
+            if main is None:
+                abort(404)
             hits = loading.identifier_hits(cur, g.user, main)
-        except Exception:  # noqa: BLE001
-            recorder._safe_rollback(g.db)
-            _log.exception("identifier detection failed")
-            flash("The columns could not be checked. Please try again.", "warning")
-            return _board()
+            first_time = (request.method == "POST" and request.form.get("reviewed") == "on"
+                          and not loading.identifiers_already_reviewed(cur, row["id"], dataset_id))
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(g.db)
+        _log.exception("identifier detection failed")
+        flash("The columns could not be checked. Please try again.", "warning")
+        return _board()
     if request.method == "POST":
         if request.form.get("reviewed") != "on":
             abort(400, description="Please confirm that you reviewed the columns.")
-        counts = {k: sum(h.kind == k for h in hits) for k in ("direct", "quasi", "special")}
-        trace.emit("intake.identifiers_reviewed",
-                   plain="You reviewed which columns can identify people.",
-                   technical={"dataset_id": dataset_id, **counts}, pillar="intake")
-        flash("Thanks, noted. Names are removed and patient numbers hashed before anything is shared.", "info")
+        if first_time:
+            counts = {k: sum(h.kind == k for h in hits) for k in ("direct", "quasi", "special")}
+            trace.emit("intake.identifiers_reviewed",
+                       plain="You reviewed which columns can identify people.",
+                       technical={"dataset_id": dataset_id, **counts}, pillar="intake")
+            flash("Thanks, noted. Names are removed and patient numbers hashed before anything is shared.", "info")
+        else:
+            flash("You have already confirmed this dataset.", "info")
         return _board()
     return render_template("pipeline_demo/identifiers.html", hits=hits, dataset_id=dataset_id,
                            user_email=session.get("email", ""))
@@ -328,14 +349,22 @@ def board():
         acts.append({"act": act, "unlocked": unlocked, "missions": missions})
     current = story.mission(state.current_mission) if state.current_mission else None
     has_data = story.dataset in datasets_generate.GENERATORS
+    files_error = False
     if has_data:
-        datasets_generate.ensure_materialised(story.dataset)      # lazily, as on any first use
-    examples = ([{"site": ref.name, "role": ref.role, "path": str(p.resolve())}
+        try:
+            datasets_generate.ensure_materialised(story.dataset)      # lazily, as on any first use
+        except (datasets_generate.MaterialiseError, OSError) as exc:
+            _log.warning("the demo files could not be prepared: %s", exc)
+            files_error = True
+    # Full server paths only for a person on their own machine; hosted demos and guests see names.
+    show_paths = demo_mode() == "local" and not guests.is_guest_account()
+    examples = ([{"site": ref.name, "role": ref.role, "path": str(p.resolve()) if show_paths else p.name}
                  for ref, p in datasets_generate.site_files(story.dataset)] if has_data else [])
     return render_template(
         "pipeline_demo/board.html",
         datasets=loading.session_datasets(g.db, row["id"]),
         has_data=has_data,
+        files_error=files_error,
         examples=examples,
         story=story,
         state=state,
