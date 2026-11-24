@@ -32,7 +32,7 @@ def hidden_tables_for(cur, user_id) -> set:
             try:
                 cur.execute("ROLLBACK TO SAVEPOINT hidden_tables")
             except Exception:  # noqa: BLE001
-                _log.debug("rollback to savepoint failed", exc_info=True)
+                _log.warning("rollback to savepoint failed", exc_info=True)
     return hidden
 
 

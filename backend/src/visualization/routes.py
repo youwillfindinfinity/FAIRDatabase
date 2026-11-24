@@ -48,10 +48,12 @@ def _scope_stats_to_tester(conn, stats_data):
     """
     if not stats_data:
         return stats_data
-    tables = stats_data.get("tables") or []
+    names_known = False
     try:
+        tables = stats_data.get("tables") or []
         with conn.cursor() as cur:
             visible = set(filter_hidden(cur, [t["name"] for t in tables], g.user))
+            names_known = True
             if g.role == "tester":
                 visible = set(filter_readable_tables(cur, list(visible), g.user, g.role))
         kept = [t for t in tables if t["name"] in visible]
@@ -66,7 +68,9 @@ def _scope_stats_to_tester(conn, stats_data):
             conn.rollback()
         except Exception:
             pass
-        return None if g.role == "tester" else stats_data
+        # Fail open only when the hidden-names lookup itself failed; afterwards never
+        # return the unfiltered stats, which may contain hidden tables.
+        return None if (g.role == "tester" or names_known) else stats_data
 
 
 @routes.route("/")

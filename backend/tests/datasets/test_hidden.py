@@ -123,3 +123,39 @@ def test_visualisation_stats_are_none_when_nothing_is_left(role):
     with Flask(__name__).test_request_context("/"):
         g.user, g.role = "u", role
         assert _scope_stats_to_tester(Conn(), STATS) is None
+
+
+@pytest.mark.parametrize("bad", [[1, 2], "str"])
+def test_tester_with_a_non_dict_payload_gets_none(bad):
+    from flask import Flask, g
+    from src.visualization.routes import _scope_stats_to_tester
+    with Flask(__name__).test_request_context("/"):
+        g.user, g.role = "u", "tester"
+        assert _scope_stats_to_tester(Conn(), bad) is None
+
+
+def test_failure_after_hidden_names_are_known_never_returns_hidden_tables():
+    from flask import Flask, g
+    from src.visualization.routes import _scope_stats_to_tester
+    hidden.register_hidden_tables(lambda cur, uid: {"demo_t"})
+    stats = {"tables": [{"name": "demo_t", "rows": 5, "columns": 3}, {"name": "mine", "rows": 2}],
+             "metadata": [], "summary": {}}
+    with Flask(__name__).test_request_context("/"):
+        g.user, g.role = "u", "admin"
+        assert _scope_stats_to_tester(Conn(), stats) is None
+
+
+def test_rollback_failure_is_logged_at_warning(caplog):
+    class BadCur(Cur):
+        def execute(self, sql, params=()):
+            if str(sql).startswith("ROLLBACK"):
+                raise RuntimeError("no rollback")
+            super().execute(sql, params)
+
+    def broken(cur, uid):
+        raise RuntimeError("boom")
+
+    hidden.register_hidden_tables(broken)
+    with caplog.at_level(logging.WARNING):
+        hidden.hidden_tables_for(BadCur(), "u")
+    assert any(r.levelno == logging.WARNING and "rollback to savepoint" in r.getMessage() for r in caplog.records)
