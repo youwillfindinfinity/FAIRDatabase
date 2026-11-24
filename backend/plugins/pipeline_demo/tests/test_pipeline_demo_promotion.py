@@ -29,6 +29,8 @@ def demo_app(monkeypatch):
     monkeypatch.setattr(decorators, "get_db", lambda: _FakeDb())
     monkeypatch.setattr(demo_routes.audit, "record", lambda *a, **k: None)
     monkeypatch.setattr(recorder, "start_session", lambda *a, **k: 1)
+    monkeypatch.setattr(demo_routes.loading, "session_datasets", lambda db, sid: [])
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised", lambda key: [])
     return app
 
 
@@ -59,7 +61,7 @@ def test_failed_promotion_flashes_a_warning_visible_on_the_board(demo_app, monke
     assert calls == ["u1"] and seen == ["visualizer"]
     story = demo_routes.load_stories()[slug]
     monkeypatch.setattr(demo_routes, "_session_context",
-                        lambda: ({"mode": "local"}, story, set()))
+                        lambda: ({"id": 1, "mode": "local"}, story, set()))
     html = client.get("/demo/board").get_data(as_text=True)
     assert FLASH in html
 
@@ -77,7 +79,7 @@ def test_already_a_tester_by_the_time_of_promotion_is_not_a_failure(demo_app, mo
     assert calls == ["u1"] and seen == ["tester"]
     story = demo_routes.load_stories()[slug]
     monkeypatch.setattr(demo_routes, "_session_context",
-                        lambda: ({"mode": "local"}, story, set()))
+                        lambda: ({"id": 1, "mode": "local"}, story, set()))
     assert FLASH not in client.get("/demo/board").get_data(as_text=True)
 
 

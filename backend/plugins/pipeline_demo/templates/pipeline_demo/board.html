@@ -43,10 +43,15 @@
       <span class="pd-chip pd-p-{{ current.pillar }}">{{ pillar_labels[current.pillar] }}</span>
       <strong class="ms-2">Briefing: {{ current.title }}</strong>
       <p class="mb-0 mt-1">{{ current.briefing }}</p>
+      {% if current.event == "intake.identifiers_reviewed" and datasets %}
+        <p class="mt-1 mb-0"><a href="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=datasets[0].dataset_id) }}">Review the identifying columns →</a></p>
+      {% endif %}
     </div>
   {% else %}
     <div class="pd-brief" data-guide="current-mission">The main story is complete. Every mission stays open, so try it again with other settings.</div>
   {% endif %}
+
+  {% include "pipeline_demo/_data_panel.html" %}
 
   <div class="pd-board" data-guide="acts">
     {% for a in acts %}

@@ -30,6 +30,8 @@ from .story import load_stories
 # Same tuple as roles_required in plugin.py; testers are denied any route that omits "tester".
 DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 
+DATA_ROLES = ("admin", "curator", "tester")
+
 _log = logging.getLogger(__name__)
 _mode_warned = False
 
@@ -170,16 +172,133 @@ def delete_history():
     """Right to erasure: delete all of the user's demo sessions, their events and progress."""
     try:
         with g.db.cursor() as cur:
-            loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
+            dropped = loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
             recorder.purge_owner(cur, g.user)
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
-                     after={"owner": str(g.user), "all": True, "datasets": True})
+                     after={"owner": str(g.user), "all": True, "datasets": dropped})
         g.db.commit()
     except Exception:
         recorder._safe_rollback(g.db)
         raise
     session.pop("demo_session_id", None)
     return redirect(url_for("pipeline_demo_routes.start"))
+
+
+def _require_data_role():
+    """Loading data needs a role that owns data: admin, curator or tester."""
+    role = getattr(g, "role", None)
+    if role == "accessor":
+        abort(403, description="The accessor role cannot change data; use a curator or tester account")
+    if role not in DATA_ROLES:
+        abort(403, description="Start a story first; that gives you tester rights")
+
+
+def _board():
+    return redirect(url_for("pipeline_demo_routes.board"))
+
+
+def _load(roles, need_main=False):
+    _require_data_role()
+    ctx = _session_context()          # the session id comes from the Flask session, owner-checked
+    if ctx is None:
+        return redirect(url_for("pipeline_demo_routes.start"))
+    row, story, _ = ctx
+    if story.dataset not in datasets_generate.GENERATORS:
+        abort(400, description="This story has no ready-made data.")
+    if need_main and not any(d["role"] in ("main", "party") for d in loading.session_datasets(g.db, row["id"])):
+        flash("Load the data first.", "warning")
+        return _board()
+    try:
+        created = loading.load_sites(g.db, row["id"], g.user, story, roles)
+    except loading.LoadError as exc:
+        recorder._safe_rollback(g.db)
+        flash(str(exc), "warning")
+        return _board()
+    except Exception:  # noqa: BLE001 — a plain message, the detail goes to the log
+        recorder._safe_rollback(g.db)
+        _log.exception("loading the demo data failed")
+        flash("The data could not be loaded. Please try again.", "warning")
+        return _board()
+    flash(f"Loaded {len(created)} dataset(s)." if created else "The data is already loaded.", "info")
+    return _board()
+
+
+@routes.post("/datasets/load")
+@login_required(*DEMO_ROLES)
+def load_datasets():
+    return _load(("main", "party"))
+
+
+@routes.post("/datasets/add-site")
+@login_required(*DEMO_ROLES)
+def add_site():
+    return _load(("held_back",), need_main=True)
+
+
+@routes.post("/datasets/use-example")
+@login_required(*DEMO_ROLES)
+def use_example():
+    """Load one example file of the current story, server-side (a browser cannot prefill a file input)."""
+    _require_data_role()
+    ctx = _session_context()
+    if ctx is None:
+        return redirect(url_for("pipeline_demo_routes.start"))
+    row, story, _ = ctx
+    try:
+        if story.dataset in datasets_generate.GENERATORS:
+            datasets_generate.ensure_materialised(story.dataset)
+        path = datasets_generate.resolve_example(request.form.get("example", ""))
+    except (ValueError, OSError):
+        abort(400, description="Unknown example file")
+    match = [s for s, p in datasets_generate.site_files(story.dataset)
+             if p.resolve() == path] if story.dataset in datasets_generate.GENERATORS else []
+    if not match:
+        abort(400, description="That file does not belong to this story")
+    try:
+        done = loading.load_site_file(g.db, row["id"], g.user, story, match[0], path)
+    except loading.LoadError as exc:
+        recorder._safe_rollback(g.db)
+        flash(str(exc), "warning")
+        return _board()
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(g.db)
+        _log.exception("loading the example file failed")
+        flash("The file could not be loaded. Please try again.", "warning")
+        return _board()
+    flash(f"Loaded {match[0].name}." if done else f"{match[0].name} is already loaded.", "info")
+    return _board()
+
+
+@routes.route("/datasets/<int:dataset_id>/identifiers", methods=["GET", "POST"])
+@login_required(*DEMO_ROLES)
+def dataset_identifiers(dataset_id):
+    """Which columns of a dataset loaded in this session can identify people (names and kinds only)."""
+    ctx = _session_context()
+    if ctx is None:
+        return redirect(url_for("pipeline_demo_routes.start"))
+    row, story, _ = ctx
+    with g.db.cursor() as cur:
+        main = loading.dataset_in_session(cur, row["id"], g.user, dataset_id)
+        if main is None:
+            abort(404)
+        try:
+            hits = loading.identifier_hits(cur, g.user, main)
+        except Exception:  # noqa: BLE001
+            recorder._safe_rollback(g.db)
+            _log.exception("identifier detection failed")
+            flash("The columns could not be checked. Please try again.", "warning")
+            return _board()
+    if request.method == "POST":
+        if request.form.get("reviewed") != "on":
+            abort(400, description="Please confirm that you reviewed the columns.")
+        counts = {k: sum(h.kind == k for h in hits) for k in ("direct", "quasi", "special")}
+        trace.emit("intake.identifiers_reviewed",
+                   plain="You reviewed which columns can identify people.",
+                   technical={"dataset_id": dataset_id, **counts}, pillar="intake")
+        flash("Thanks, noted. Names are removed and patient numbers hashed before anything is shared.", "info")
+        return _board()
+    return render_template("pipeline_demo/identifiers.html", hits=hits, dataset_id=dataset_id,
+                           user_email=session.get("email", ""))
 
 
 @routes.get("/board")
@@ -208,8 +327,16 @@ def board():
             missions.append({"m": m, "status": status})
         acts.append({"act": act, "unlocked": unlocked, "missions": missions})
     current = story.mission(state.current_mission) if state.current_mission else None
+    has_data = story.dataset in datasets_generate.GENERATORS
+    if has_data:
+        datasets_generate.ensure_materialised(story.dataset)      # lazily, as on any first use
+    examples = ([{"site": ref.name, "role": ref.role, "path": str(p.resolve())}
+                 for ref, p in datasets_generate.site_files(story.dataset)] if has_data else [])
     return render_template(
         "pipeline_demo/board.html",
+        datasets=loading.session_datasets(g.db, row["id"]),
+        has_data=has_data,
+        examples=examples,
         story=story,
         state=state,
         acts=acts,

@@ -7,14 +7,15 @@ missing, then each site is read back with the core reader and created through
 from __future__ import annotations
 
 import functools
+import re
 
-from kernel import datasets as kd
+from kernel import datasets as kd, privacy
 
 from . import recorder
 from .datasets import generate
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
-           "demo_main_tables", "drop_user_demo_datasets"]
+           "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits"]
 
 _MARKER = "_fd.pipeline_demo_datasets"
 
@@ -142,3 +143,39 @@ def demo_main_tables(cur, owner_id) -> list:
 def drop_user_demo_datasets(cur, owner_id) -> int:
     """Drop the demo datasets of a user (not their other datasets). Call before deleting sessions."""
     return kd.drop_datasets(cur, owner_id, demo_main_tables(cur, owner_id))
+
+
+_SAFE = re.compile(r"^[A-Za-z0-9_]+$")
+SAMPLE_ROWS = 200
+
+
+def dataset_in_session(cur, session_id, owner_id, dataset_id):
+    """The main table name when this dataset was loaded in this session by this user, else None."""
+    cur.execute(
+        f"SELECT table_name FROM {_MARKER} WHERE session_id = %s AND dataset_id = %s AND owner_id = %s",
+        (session_id, dataset_id, owner_id),
+    )
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def identifier_hits(cur, owner_id, main_table) -> list:
+    """Identifier hits (column, kind, reason) of a dataset's chunk tables; values never leave this function."""
+    cur.execute(
+        "SELECT table_name FROM _fd.metadata_tables WHERE main_table = %s AND owner_id = %s ORDER BY id",
+        (main_table, owner_id),
+    )
+    hits = []
+    for (chunk,) in cur.fetchall():
+        if not _SAFE.match(chunk):
+            raise ValueError(f"unsafe table name {chunk!r}")
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = '_fd' "
+            "AND table_name = %s AND column_name <> 'rowid' ORDER BY ordinal_position", (chunk,))
+        headers = [r[0] for r in cur.fetchall()]
+        if not all(_SAFE.match(h) for h in headers):
+            raise ValueError("unsafe column name")
+        cols = ", ".join(f'"{h}"' for h in headers)
+        cur.execute(f'SELECT {cols} FROM _fd."{chunk}" LIMIT {SAMPLE_ROWS}')
+        hits += privacy.detect_identifier_columns(headers, cur.fetchall())
+    return hits

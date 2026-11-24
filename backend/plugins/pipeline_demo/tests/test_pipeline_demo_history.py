@@ -63,3 +63,13 @@ def test_the_confirmation_text_says_that_the_datasets_go_too(client):
     c, _ = client
     html = c.get("/demo/stories").get_data(as_text=True)
     assert "demo datasets" in html and "Delete my demo history and demo data" in html
+
+
+def test_the_audit_row_records_the_real_dataset_count(client, monkeypatch):
+    c, db = client
+    seen = []
+    monkeypatch.setattr(loading, "drop_user_demo_datasets", lambda cur, uid: 0)
+    monkeypatch.setattr(recorder, "purge_owner", lambda cur, uid: None)
+    monkeypatch.setattr(demo_routes.audit, "record", lambda *a, **k: seen.append(k["after"]))
+    assert c.post("/demo/history/delete").status_code == 302
+    assert seen[0]["datasets"] == 0

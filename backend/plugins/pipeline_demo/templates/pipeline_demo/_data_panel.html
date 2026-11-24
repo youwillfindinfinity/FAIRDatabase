@@ -1,0 +1,35 @@
+{% if has_data or story.local_only %}
+<div class="pd-brief" style="background:#f6f8fa;color:#111">
+  <strong>Data for this story</strong>
+  {% if has_data %}
+    <span class="pd-tag" style="color:#111;border:1px solid #111;border-radius:4px;padding:0 4px;margin-left:6px">Synthetic data</span>
+    {% set main_loaded = datasets|selectattr("role", "in", ["main", "party"])|list %}
+    {% set held = datasets|selectattr("role", "equalto", "held_back")|list %}
+    {% if not main_loaded %}
+      <form method="post" action="{{ url_for('pipeline_demo_routes.load_datasets') }}" class="mt-2">{{ csrf_input() }}
+        <button type="submit" class="btn btn-primary-custom" data-guide="load-data">Load the data</button>
+        <span class="ms-2" style="color:#111">All sites at once. The data is synthetic (made up, no real people) and only you can see it.</span>
+      </form>
+    {% else %}
+      <ul class="mb-2 mt-2" style="color:#111">
+        {% for d in datasets %}
+          <li>{{ d.site }}{% if d.role == "held_back" %} (added later){% endif %} —
+            <a href="{{ url_for('dashboard_routes.table_preview', table_name=d.first_table) }}">preview</a> ·
+            <a href="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=d.dataset_id) }}"{% if loop.first %} data-guide="review-identifiers"{% endif %}>identifying columns</a>
+          </li>
+        {% endfor %}
+      </ul>
+      <a href="{{ url_for('dashboard_routes.search') }}">Search your datasets</a>
+      {% if not held and examples|selectattr("role", "equalto", "held_back")|list %}
+        <form method="post" action="{{ url_for('pipeline_demo_routes.add_site') }}" class="mt-2">{{ csrf_input() }}
+          <button type="submit" class="btn btn-secondary-custom" data-guide="add-site">Add another site</button>
+        </form>
+      {% endif %}
+    {% endif %}
+    <details class="mt-2"><summary>Where are the files?</summary>
+      <p class="mb-1" style="color:#111">The same data is on this server as CSV files (written by <code style="color:#111">flask demo-datasets</code>):</p>
+      <ul>{% for e in examples %}<li><code style="color:#111">{{ e.path }}</code></li>{% endfor %}</ul>
+    </details>
+  {% endif %}
+</div>
+{% endif %}

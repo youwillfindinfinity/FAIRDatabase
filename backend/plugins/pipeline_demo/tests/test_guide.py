@@ -114,6 +114,8 @@ def client(monkeypatch):
     app = app_module.create_app()
     app.config.update(TESTING=True, PROPAGATE_EXCEPTIONS=False)
     monkeypatch.setattr(app_module, "get_db", lambda *a, **k: DB())
+    monkeypatch.setattr(demo_routes.loading, "session_datasets", lambda db, sid: [])
+    monkeypatch.setattr(demo_routes.datasets_generate, "ensure_materialised", lambda key: [])
     monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
     c = app.test_client()
     with c.session_transaction() as s:

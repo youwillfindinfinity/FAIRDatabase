@@ -1,0 +1,19 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Pipeline demo · Identifying columns{% endblock %}
+{% block content %}
+{% include "pipeline_demo/_pillars.html" %}
+<div class="pd" style="max-width:900px">
+  <h1 style="font-size:1.4rem">Which columns can identify people?</h1>
+  <p>The platform checked the column names and a sample of the values. Only column names and kinds are shown here, never values.</p>
+  <table class="table table-sm" style="color:inherit"><thead><tr><th>Column</th><th>Kind</th><th>Why</th></tr></thead><tbody>
+    {% for h in hits %}<tr><td>{{ h.column }}</td><td>{{ h.kind }}</td><td>{{ h.reason }}</td></tr>
+    {% else %}<tr><td colspan="3">No identifying columns were found.</td></tr>{% endfor %}
+  </tbody></table>
+  <p><strong>direct</strong>: identifies someone on its own. <strong>quasi</strong>: identifies in combination with other columns.
+     <strong>special</strong>: a sensitive category (GDPR article 9).</p>
+  <form method="post" action="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=dataset_id) }}">{{ csrf_input() }}
+    <input type="hidden" name="reviewed" value="on">
+    <button type="submit" class="btn btn-primary-custom" data-guide="confirm-identifiers">I have reviewed these columns</button>
+  </form>
+</div>
+{% endblock %}
