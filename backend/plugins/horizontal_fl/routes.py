@@ -32,6 +32,7 @@ from flask import (
 from kernel import dp_budget
 from kernel import env as kernel_env
 from kernel.auth import login_required
+from src.auth.tester import tester_cap_error
 from kernel.rbac import assert_can_modify_dataset
 from kernel.crypto import decrypt_weights
 from kernel.privacy import (
@@ -114,6 +115,12 @@ def create_task():
     dp_epsilon = float(payload["dp_epsilon"])
     dp_delta = float(payload.get("dp_delta", 1e-5))
     rounds_total = int(payload["rounds_total"])
+    cap_error = tester_cap_error(
+        g.role, rounds=rounds_total,
+        clients=int(payload.get("sim_n_clients", 5)),
+    )
+    if cap_error:
+        return jsonify({"error": cap_error}), 400
 
     # Whitelist the algorithm: it is persisted and later rendered in the FL
     # dashboard. Rejecting unknown values here keeps untrusted strings out of

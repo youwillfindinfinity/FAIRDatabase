@@ -19,6 +19,7 @@ from flask import (
 )
 
 from src.auth.decorators import login_required
+from src.auth.tester import TESTER_MAX_EPSILON_BUDGET
 from src.dashboard.helpers import assert_can_modify_dataset, assert_can_modify_table
 from .form import DataGeneralizationHandler, DataP29ScoreHandler
 from kernel import dp_budget as fl_db
@@ -285,6 +286,9 @@ def fl_enroll(dataset_id):
     # unlimited privacy budget. NaN also fails here.
     if not math.isfinite(total_budget) or total_budget <= 0:
         return jsonify({"error": "total_budget must be a positive finite number"}), 400
+    if g.role == "tester" and total_budget > TESTER_MAX_EPSILON_BUDGET:
+        return jsonify({"error": f"Demo limit: a tester may enrol a dataset with a "
+                                 f"total_budget of at most {TESTER_MAX_EPSILON_BUDGET:g}."}), 400
 
     # Enrolling sets (or resets) the dataset's privacy budget, so only its
     # owner or an admin may do it.

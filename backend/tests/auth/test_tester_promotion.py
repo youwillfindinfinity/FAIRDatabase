@@ -8,6 +8,8 @@ from src.auth.tester import promote_to_tester
 
 
 class _Cur:
+    rowcount = 1  # the upsert changed one row
+
     def __init__(self, db):
         self.db = db
 
@@ -86,3 +88,35 @@ def test_failing_rollback_does_not_raise():
     db = _Db("visualizer", fail_on="INSERT INTO _fd.user_roles", rollback_raises=True)
     assert promote_to_tester(db, "u1") is False
     assert db.rollbacks >= 1
+
+
+class _RowcountCur(_Cur):
+    def __init__(self, db):
+        super().__init__(db)
+
+    def execute(self, sql, params=None):
+        super().execute(sql, params)
+        if sql.lstrip().upper().startswith("INSERT INTO _FD.USER_ROLES"):
+            self.rowcount = self.db.changed
+
+
+class _RowcountDb(_Db):
+    changed = 1
+
+    def cursor(self):
+        return _RowcountCur(self)
+
+
+def test_upsert_only_touches_a_visualizer_row():
+    db = _RowcountDb("visualizer")
+    promote_to_tester(db, "u1")
+    upsert = db.writes()[0][0]
+    assert "WHERE _fd.user_roles.role = 'visualizer'" in upsert
+
+
+def test_promotion_that_changed_no_row_writes_no_audit_and_returns_false():
+    db = _RowcountDb("visualizer")
+    db.changed = 0  # role changed to admin between the lock and the upsert
+    assert promote_to_tester(db, "u1") is False
+    assert [c[0] for c in db.writes() if "_fd.role_audit" in c[0]] == []
+    assert db.commits == 0 and db.rollbacks == 1

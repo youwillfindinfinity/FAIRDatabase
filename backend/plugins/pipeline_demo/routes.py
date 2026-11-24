@@ -110,6 +110,7 @@ def start_session():
         abort(400, description="Unknown story")
     mode = "hosted" if guests.is_guest_account() else demo_mode()
     if g.role == "visualizer":
+        # By design the promotion is committed on its own, before the session starts.
         if guests.promote_to_tester(g.user):
             g.role = "tester"
         else:

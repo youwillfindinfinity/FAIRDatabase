@@ -17,6 +17,7 @@ plugin. UI is served by the horizontal_fl dashboard (/fl/ui).
 from flask import Blueprint, g, jsonify, request
 
 from kernel.auth import login_required
+from src.auth.tester import tester_cap_error
 from kernel.rbac import assert_can_modify_dataset
 
 from . import db as vfl_db
@@ -72,6 +73,13 @@ def create_task():
     dp_epsilon = float(payload["dp_epsilon"])
     dp_delta = float(payload.get("dp_delta", 1e-5))
     rounds_total = int(payload["rounds_total"])
+    cap_error = tester_cap_error(
+        g.role, rounds=rounds_total,
+        clients=int(payload.get("sim_n_clients", 3)),
+        parties=int(payload.get("n_parties", 3)),
+    )
+    if cap_error:
+        return jsonify({"error": cap_error}), 400
 
     # Reject a dataset_id the caller doesn't own or that has no DP budget.
     dataset_id = payload.get("dataset_id")
