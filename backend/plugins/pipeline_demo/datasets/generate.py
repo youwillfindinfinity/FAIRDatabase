@@ -13,6 +13,9 @@ import csv
 import io
 import os
 import re
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 from . import pfas
@@ -20,7 +23,7 @@ from .model import GeneratedDataset, Site, SiteRef
 
 __all__ = [
     "DATASETS_DIR", "GENERATORS", "SITE_REFS", "GeneratedDataset", "Site", "SiteRef", "generate",
-    "csv_bytes", "site_slug", "site_files", "materialise", "ensure_materialised", "resolve_example",
+    "csv_bytes", "site_slug", "site_files", "materialise", "ensure_materialised", "resolve_example", "MaterialiseError",
 ]
 
 DATASETS_DIR = Path(__file__).resolve().parent / "files"
@@ -31,6 +34,7 @@ GENERATORS: dict = {"pfas_consortium": pfas.build}
 SITE_REFS: dict = {"pfas_consortium": pfas.SITE_REFS}
 
 _verified: set = set()
+_lock = threading.RLock()
 
 
 def generate(key: str) -> GeneratedDataset:
@@ -61,42 +65,82 @@ def site_files(key, root=None):
     return [(ref, base / f"{site_slug(ref)}.csv") for ref in SITE_REFS[key]]
 
 
+class MaterialiseError(ValueError):
+    """The demo files could not be written; the message says what to check."""
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    tmp = Path(name)
     try:
-        tmp.write_bytes(data)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        tmp.unlink(missing_ok=True)
+
+
+def _clean_stale_temps(folder: Path) -> None:
+    """Remove temp files left by a crashed run; young ones may belong to a running writer."""
+    cutoff = time.time() - 60
+    for old in folder.glob("*.tmp"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
 
 
 def materialise(key=None, root=None) -> list:
     """Write every site of ``key`` (all datasets when None); skip files whose bytes match.
 
-    Returns the paths in site order. Safe to run concurrently: each file is replaced atomically.
-    The generated data is dropped as soon as its files are written.
+    Returns the paths in site order. Safe to run concurrently: each file is replaced atomically
+    through its own temporary file. The generated data is dropped as soon as its files are written.
+    Raises MaterialiseError when a file cannot be written.
     """
+    with _lock:
+        return _materialise(key, root)
+
+
+def _materialise(key, root) -> list:
     paths = []
     for k in ([key] if key else list(GENERATORS)):
+        refs = SITE_REFS[k]
+        slugs = [site_slug(r) for r in refs]
+        if len(set(slugs)) != len(slugs):
+            raise MaterialiseError(f"{k}: two sites would get the same file name ({slugs})")
         data = generate(k)
-        for site, (_, path) in zip(data.sites, site_files(k, root)):
-            content = csv_bytes(site)
-            if not (path.is_file() and path.read_bytes() == content):
-                _write_atomic(path, content)
-            paths.append(path)
+        folder = _root(root) / k
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            _clean_stale_temps(folder)
+            for site, (_, path) in zip(data.sites, site_files(k, root), strict=True):
+                content = csv_bytes(site)
+                if not (path.is_file() and path.read_bytes() == content):
+                    _write_atomic(path, content)
+                paths.append(path)
+        except OSError as exc:
+            raise MaterialiseError(
+                f"Cannot write the demo dataset files to {folder} ({exc.strerror or exc}). "
+                "Check that the folder exists and the server has write permission."
+            ) from exc
         del data
     return paths
 
 
 def ensure_materialised(key, root=None) -> list:
-    """``materialise`` once per process and (key, root); later calls only list the paths."""
+    """``materialise`` on first use and whenever an expected file is missing; otherwise only list paths."""
     token = (key, str(_root(root)))
-    if token not in _verified:
-        materialise(key, root)
-        _verified.add(token)
-    return [p for _, p in site_files(key, root)]
+    paths = [p for _, p in site_files(key, root)]
+    with _lock:
+        if token not in _verified or not all(p.is_file() for p in paths):
+            materialise(key, root)
+            _verified.add(token)
+    return paths
 
 
 def resolve_example(relative, root=None) -> Path:
