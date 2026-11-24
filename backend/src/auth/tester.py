@@ -13,24 +13,161 @@ _log = logging.getLogger(__name__)
 TESTER_MAX_ROUNDS = 50
 TESTER_MAX_SIMULATED = 10
 TESTER_MAX_EPSILON_BUDGET = 10.0
+TESTER_MAX_TASKS = 20            # FL tasks (horizontal + vertical) one tester may own
+TESTER_MAX_INPUT_DIM = 2000
+TESTER_MAX_WIDTH = 512           # one hidden layer width, embed_dim or hidden_dim
+TESTER_MAX_HIDDEN_LAYERS = 4
+TESTER_MAX_OUTPUT_DIM = 100      # output_dim and the k of a multilabel_<k> task type
+TESTER_MAX_EXPERTS = 8
+TESTER_MAX_TASK_TYPES = 10       # also the cap on n_tasks
+TESTER_MAX_SAMPLES = 100_000
+TESTER_MAX_EPOCHS = 20
+TESTER_MAX_BATCH = 10_000
+
+# model_arch scalar knobs: key -> bound. Each must be a whole number in 1..bound.
+_ARCH_SCALARS = {
+    "input_dim": TESTER_MAX_INPUT_DIM,
+    "output_dim": TESTER_MAX_OUTPUT_DIM,
+    "embed_dim": TESTER_MAX_WIDTH,
+    "hidden_dim": TESTER_MAX_WIDTH,
+    "n_experts": TESTER_MAX_EXPERTS,
+    "n_samples": TESTER_MAX_SAMPLES,
+    "epochs": TESTER_MAX_EPOCHS,
+    "local_epochs": TESTER_MAX_EPOCHS,
+    "batch_size": TESTER_MAX_BATCH,
+}
+
+
+def _demo(msg: str) -> str:
+    return f"Demo limit: {msg}"
 
 
 def tester_cap_error(role, rounds=None, **simulated) -> str | None:
     """Message for the 400 reply when a tester asks for more than the demo allows.
 
     ``rounds`` is capped at TESTER_MAX_ROUNDS; each keyword in ``simulated`` (a count of
-    simulated clients, sites or parties) at TESTER_MAX_SIMULATED. None for other roles
-    or when everything is within the limits.
+    simulated clients, sites or parties) at TESTER_MAX_SIMULATED. Both must be at least 1.
+    None for other roles or when everything is within the limits.
     """
     if role != "tester":
         return None
-    if rounds is not None and rounds > TESTER_MAX_ROUNDS:
-        return (f"Demo limit: a tester task may have at most {TESTER_MAX_ROUNDS} rounds "
-                f"(requested {rounds}).")
+    if rounds is not None:
+        if rounds < 1:
+            return _demo(f"a tester task needs at least 1 round (requested {rounds}).")
+        if rounds > TESTER_MAX_ROUNDS:
+            return _demo(f"a tester task may have at most {TESTER_MAX_ROUNDS} rounds "
+                         f"(requested {rounds}).")
     for name, n in simulated.items():
+        label = name.replace("_", " ")
+        if n < 1:
+            return _demo(f"a tester task needs at least 1 {label} (requested {n}).")
         if n > TESTER_MAX_SIMULATED:
-            return (f"Demo limit: a tester task may simulate at most {TESTER_MAX_SIMULATED} "
-                    f"{name.replace('_', ' ')} (requested {n}).")
+            return _demo(f"a tester task may simulate at most {TESTER_MAX_SIMULATED} "
+                         f"{label} (requested {n}).")
+    return None
+
+
+def _whole(value, name, bound) -> str | None:
+    """Error text unless ``value`` coerces (as ``int()``) to a whole number in 1..bound."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return _demo(f"{name} must be a whole number.")
+    if n < 1 or n > bound:
+        return _demo(f"{name} must be between 1 and {bound} (requested {n}).")
+    return None
+
+
+def tester_arch_error(role, model_arch) -> str | None:
+    """Message when a tester's ``model_arch`` would size the simulation beyond the demo.
+
+    Checks every compute-sizing field the simulations read (``input_dim``, ``hidden_dims``,
+    ``output_dim``, ``embed_dim``, ``hidden_dim``, ``n_experts``) plus sample count, epoch
+    and batch-size knobs, and ``feature_groups``. Fields that are absent are not checked
+    (the simulation defaults are within bounds). None for other roles.
+    """
+    if role != "tester":
+        return None
+    if not isinstance(model_arch, dict):
+        return _demo("model_arch must be an object.")
+    for key, bound in _ARCH_SCALARS.items():
+        if key in model_arch:
+            err = _whole(model_arch[key], key, bound)
+            if err:
+                return err
+    if "hidden_dims" in model_arch:
+        dims = model_arch["hidden_dims"]
+        if not isinstance(dims, list):
+            return _demo("hidden_dims must be a list.")
+        if len(dims) > TESTER_MAX_HIDDEN_LAYERS:
+            return _demo(f"at most {TESTER_MAX_HIDDEN_LAYERS} hidden layers "
+                         f"(requested {len(dims)}).")
+        for d in dims:
+            err = _whole(d, "each hidden width", TESTER_MAX_WIDTH)
+            if err:
+                return err
+    if "feature_groups" in model_arch:
+        groups = model_arch["feature_groups"]
+        if not isinstance(groups, list) or not all(isinstance(x, list) for x in groups):
+            return _demo("feature_groups must be a list of lists.")
+        if len(groups) > TESTER_MAX_SIMULATED:
+            return _demo(f"at most {TESTER_MAX_SIMULATED} feature groups "
+                         f"(requested {len(groups)}).")
+        if any(len(x) > TESTER_MAX_INPUT_DIM for x in groups):
+            return _demo(f"at most {TESTER_MAX_INPUT_DIM} features per group.")
+    return None
+
+
+def tester_task_types_error(role, task_types, n_tasks=None) -> str | None:
+    """Message when a tester asks for too many tasks or an oversized ``multilabel_<k>``.
+
+    ``task_types`` is the already-validated non-empty list; ``n_tasks`` the (coerced)
+    count the route stores. None for other roles.
+    """
+    if role != "tester":
+        return None
+    if n_tasks is not None:
+        err = _whole(n_tasks, "n_tasks", TESTER_MAX_TASK_TYPES)
+        if err:
+            return err
+    if len(task_types) > TESTER_MAX_TASK_TYPES:
+        return _demo(f"a tester task may have at most {TESTER_MAX_TASK_TYPES} task types "
+                     f"(requested {len(task_types)}).")
+    for tt in task_types:
+        if not isinstance(tt, str):
+            return _demo("each task type must be a string.")
+        if tt.startswith("multilabel_"):
+            k = tt[len("multilabel_"):]
+            err = _whole(k if k.isdigit() else None, "the k of multilabel_<k>",
+                         TESTER_MAX_OUTPUT_DIM)
+            if err:
+                return err
+    return None
+
+
+def tester_task_count(db, user_id) -> int:
+    """FL tasks (horizontal + vertical) created by ``user_id``."""
+    total = 0
+    with db.cursor() as cur:
+        for table in ("_fd.fl_tasks", "_fd.vfl_tasks"):
+            cur.execute("SELECT to_regclass(%s)", (table,))
+            row = cur.fetchone()
+            if not row or row[0] is None:       # plugin not installed: no such tasks
+                continue
+            cur.execute(f"SELECT count(*) FROM {table} WHERE created_by = %s",
+                        (str(user_id),))
+            row = cur.fetchone()
+            total += int(row[0]) if row else 0
+    return total
+
+
+def tester_task_limit_error(role, db, user_id) -> str | None:
+    """Message when a tester already owns TESTER_MAX_TASKS FL tasks. None for other roles."""
+    if role != "tester":
+        return None
+    if tester_task_count(db, user_id) >= TESTER_MAX_TASKS:
+        return _demo(f"a tester may own at most {TESTER_MAX_TASKS} federated tasks; "
+                     "you have reached the limit.")
     return None
 
 

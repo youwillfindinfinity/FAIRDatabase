@@ -17,7 +17,9 @@ plugin. UI is served by the horizontal_fl dashboard (/fl/ui).
 from flask import Blueprint, g, jsonify, request
 
 from kernel.auth import login_required
-from src.auth.tester import tester_cap_error
+from kernel.guests import (
+    tester_arch_error, tester_cap_error, tester_task_limit_error, tester_task_types_error,
+)
 from kernel.rbac import assert_can_modify_dataset
 
 from . import db as vfl_db
@@ -70,13 +72,23 @@ def create_task():
     task_types = payload.get("task_types", ["binary"])
     if not isinstance(task_types, list) or not task_types:
         return jsonify({"error": "task_types must be a non-empty list"}), 400
-    dp_epsilon = float(payload["dp_epsilon"])
-    dp_delta = float(payload.get("dp_delta", 1e-5))
-    rounds_total = int(payload["rounds_total"])
-    cap_error = tester_cap_error(
-        g.role, rounds=rounds_total,
-        clients=int(payload.get("sim_n_clients", 3)),
-        parties=int(payload.get("n_parties", 3)),
+    try:
+        dp_epsilon = float(payload["dp_epsilon"])
+        dp_delta = float(payload.get("dp_delta", 1e-5))
+        rounds_total = int(payload["rounds_total"])
+        sim_n_clients = int(payload.get("sim_n_clients", 3))
+        n_parties = int(payload.get("n_parties", 3))
+        n_tasks = int(payload.get("n_tasks", 1))
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({"error": "dp_epsilon, dp_delta, rounds_total, sim_n_clients, "
+                                 "n_parties and n_tasks must be numbers"}), 400
+    model_arch = payload.get("model_arch", {})
+    cap_error = (
+        tester_cap_error(g.role, rounds=rounds_total, clients=sim_n_clients,
+                         parties=n_parties)
+        or tester_task_types_error(g.role, task_types, n_tasks)
+        or tester_arch_error(g.role, model_arch)
+        or tester_task_limit_error(g.role, g.db, g.user)
     )
     if cap_error:
         return jsonify({"error": cap_error}), 400
@@ -118,8 +130,8 @@ def create_task():
 
     task_id = vfl_db.create_task(
         g.db,
-        n_parties=int(payload.get("n_parties", 3)),
-        n_tasks=int(payload.get("n_tasks", 1)),
+        n_parties=n_parties,
+        n_tasks=n_tasks,
         task_types=task_types,
         task_sigma=task_sigma,
         dp_epsilon=dp_epsilon,
@@ -127,9 +139,9 @@ def create_task():
         dp_clip_norm=float(payload.get("dp_clip_norm", 1.0)),
         rounds_total=rounds_total,
         simulation=bool(payload.get("simulation", False)),
-        sim_n_clients=int(payload.get("sim_n_clients", 3)),
+        sim_n_clients=sim_n_clients,
         sim_alpha=float(payload.get("sim_alpha", 0.5)),
-        model_arch=payload.get("model_arch", {}),
+        model_arch=model_arch,
         dataset_id=dataset_id,
         created_by=g.user,
     )

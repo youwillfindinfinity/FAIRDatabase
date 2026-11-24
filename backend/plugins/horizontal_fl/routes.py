@@ -32,7 +32,7 @@ from flask import (
 from kernel import dp_budget
 from kernel import env as kernel_env
 from kernel.auth import login_required
-from src.auth.tester import tester_cap_error
+from kernel.guests import tester_arch_error, tester_cap_error, tester_task_limit_error
 from kernel.rbac import assert_can_modify_dataset
 from kernel.crypto import decrypt_weights
 from kernel.privacy import (
@@ -112,12 +112,19 @@ def create_task():
     if missing:
         return jsonify({"error": f"Missing fields: {sorted(missing)}"}), 400
 
-    dp_epsilon = float(payload["dp_epsilon"])
-    dp_delta = float(payload.get("dp_delta", 1e-5))
-    rounds_total = int(payload["rounds_total"])
-    cap_error = tester_cap_error(
-        g.role, rounds=rounds_total,
-        clients=int(payload.get("sim_n_clients", 5)),
+    try:
+        dp_epsilon = float(payload["dp_epsilon"])
+        dp_delta = float(payload.get("dp_delta", 1e-5))
+        rounds_total = int(payload["rounds_total"])
+        sim_n_clients = int(payload.get("sim_n_clients", 5))
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({"error": "dp_epsilon, dp_delta, rounds_total and sim_n_clients "
+                                 "must be numbers"}), 400
+    model_arch = payload.get("model_arch", {})
+    cap_error = (
+        tester_cap_error(g.role, rounds=rounds_total, clients=sim_n_clients)
+        or tester_arch_error(g.role, model_arch)
+        or tester_task_limit_error(g.role, g.db, g.user)
     )
     if cap_error:
         return jsonify({"error": cap_error}), 400
@@ -162,8 +169,8 @@ def create_task():
         dp_clip_norm=float(payload.get("dp_clip_norm", 1.0)),
         simulation=bool(payload.get("simulation", False)),
         sim_alpha=float(payload.get("sim_alpha", 0.5)),
-        sim_n_clients=int(payload.get("sim_n_clients", 5)),
-        model_arch=payload.get("model_arch", {}),
+        sim_n_clients=sim_n_clients,
+        model_arch=model_arch,
         created_by=g.user,
         # Bound at creation; submit_gradients reads it from the task, never
         # from the per-request payload (closes the budget-bypass vector).

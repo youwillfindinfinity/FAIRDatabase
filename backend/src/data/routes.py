@@ -279,7 +279,7 @@ def fl_enroll(dataset_id):
     payload = request.get_json(silent=True) or {}
     try:
         total_budget = float(payload.get("total_budget", 10.0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return jsonify({"error": "total_budget must be a number"}), 400
 
     # isfinite: JSON "Infinity" parses to float('inf'), which would be an
