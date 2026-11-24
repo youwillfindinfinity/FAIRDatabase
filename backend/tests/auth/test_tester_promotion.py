@@ -120,3 +120,15 @@ def test_promotion_that_changed_no_row_writes_no_audit_and_returns_false():
     assert promote_to_tester(db, "u1") is False
     assert [c[0] for c in db.writes() if "_fd.role_audit" in c[0]] == []
     assert db.commits == 0 and db.rollbacks == 1
+
+
+@pytest.mark.parametrize("role,expected", [("tester", True), ("visualizer", False),
+                                           ("admin", False), (None, False)])
+def test_is_tester_in_db_reads_the_role_row(role, expected):
+    assert tester.is_tester_in_db(_Db(role), "u1") is expected
+
+
+def test_is_tester_in_db_never_raises():
+    db = _Db("tester", fail_on="SELECT role::text")
+    assert tester.is_tester_in_db(db, "u1") is False
+    assert db.rollbacks >= 1

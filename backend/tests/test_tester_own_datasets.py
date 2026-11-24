@@ -112,3 +112,20 @@ def test_tester_has_no_manageable_datasets(monkeypatch):
                 raise AssertionError("a tester must not query for manageable datasets")
 
         assert dash_routes._manageable_datasets(_Boom()) == {}
+
+
+def test_tester_whose_ownership_lookup_fails_gets_no_stats(ctx, monkeypatch):
+    def boom(cur, tables, uid, role):
+        raise RuntimeError("lookup failed")
+
+    monkeypatch.setattr(viz_routes, "filter_readable_tables", boom)
+    assert ctx("tester", [dict(OWN), dict(OTHER)]) is None
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "mine", "rows": None, "columns": 3},
+    {"name": "mine", "rows": "ten", "columns": 3},
+    {"name": "mine", "rows": 10},
+])
+def test_tester_with_a_malformed_stats_payload_fails_closed(ctx, bad):
+    assert ctx("tester", [bad, dict(OTHER)]) is None

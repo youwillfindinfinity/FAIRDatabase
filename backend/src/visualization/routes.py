@@ -39,6 +39,22 @@ def _scope_stats_to_tester(conn, stats_data):
         with conn.cursor() as cur:
             own = set(filter_readable_tables(
                 cur, [t["name"] for t in tables], g.user, g.role))
+        kept = [t for t in tables if t["name"] in own]
+        if not kept:
+            return None
+        rows = sum(t["rows"] for t in kept)
+        return {
+            **stats_data,
+            "tables": kept,
+            "metadata": [m for m in (stats_data.get("metadata") or [])
+                         if m.get("table_name") in own],
+            "summary": {
+                "total_datasets": len(kept),
+                "total_rows": rows,
+                "total_columns": sum(t["columns"] for t in kept),
+                "avg_rows": round(rows / len(kept)),
+            },
+        }
     except Exception as e:
         current_app.logger.error(f"Could not scope dataset stats to the tester: {e}")
         try:
@@ -46,22 +62,6 @@ def _scope_stats_to_tester(conn, stats_data):
         except Exception:
             pass
         return None
-    kept = [t for t in tables if t["name"] in own]
-    if not kept:
-        return None
-    rows = sum(t["rows"] for t in kept)
-    return {
-        **stats_data,
-        "tables": kept,
-        "metadata": [m for m in (stats_data.get("metadata") or [])
-                     if m.get("table_name") in own],
-        "summary": {
-            "total_datasets": len(kept),
-            "total_rows": rows,
-            "total_columns": sum(t["columns"] for t in kept),
-            "avg_rows": round(rows / len(kept)),
-        },
-    }
 
 
 @routes.route("/")

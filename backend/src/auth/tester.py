@@ -178,6 +178,19 @@ def _safe_rollback(db) -> None:
         _log.warning("rollback after a failed tester promotion also failed", exc_info=True)
 
 
+def is_tester_in_db(db, user_id) -> bool:
+    """True when ``user_id`` already holds the ``tester`` role row. Never raises."""
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT role::text FROM _fd.user_roles WHERE user_id = %s", (user_id,))
+            row = cur.fetchone()
+        return bool(row) and row[0] == "tester"
+    except Exception as exc:
+        _safe_rollback(db)
+        _log.warning("could not read the role of user %s: %s", user_id, exc)
+        return False
+
+
 def promote_to_tester(db, user_id) -> bool:
     """Give ``user_id`` the ``tester`` role if they are a visualizer; True when promoted.
 

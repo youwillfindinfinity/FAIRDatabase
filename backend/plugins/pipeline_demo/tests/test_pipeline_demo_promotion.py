@@ -68,3 +68,20 @@ def test_failed_promotion_flashes_a_warning_visible_on_the_board(demo_app, monke
 def test_other_roles_are_not_touched(demo_app, monkeypatch, role):
     _, calls, seen, _ = _start(demo_app, monkeypatch, role, True)
     assert calls == [] and seen == [role]
+
+
+def test_already_a_tester_by_the_time_of_promotion_is_not_a_failure(demo_app, monkeypatch):
+    """A double submit: the role read was stale, so promotion finds a tester already."""
+    monkeypatch.setattr(demo_routes.guests, "is_already_tester", lambda uid: True)
+    client, calls, seen, slug = _start(demo_app, monkeypatch, "visualizer", False)
+    assert calls == ["u1"] and seen == ["tester"]
+    story = demo_routes.load_stories()[slug]
+    monkeypatch.setattr(demo_routes, "_session_context",
+                        lambda: ({"mode": "local"}, story, set()))
+    assert FLASH not in client.get("/demo/board").get_data(as_text=True)
+
+
+def test_still_warns_when_promotion_fails_and_the_user_is_not_a_tester(demo_app, monkeypatch):
+    monkeypatch.setattr(demo_routes.guests, "is_already_tester", lambda uid: False)
+    _, calls, seen, _ = _start(demo_app, monkeypatch, "visualizer", False)
+    assert seen == ["visualizer"]

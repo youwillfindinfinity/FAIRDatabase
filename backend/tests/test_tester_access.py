@@ -170,3 +170,15 @@ def test_tester_never_reaches_admin_or_grants(client, monkeypatch, method, path,
 def test_visualizer_unchanged(client, monkeypatch, method, path, expected_forbidden):
     _as(client, monkeypatch, "visualizer")
     assert (_status(client, method, path) == 403) is expected_forbidden
+
+
+@pytest.mark.parametrize("path", ["/visualization/", "/fl/ui"])
+def test_temporary_guest_is_refused_the_visualizer_pages(client, monkeypatch, path):
+    _as(client, monkeypatch, "tester", guest=True)
+    assert _status(client, "GET", path) == 403
+
+
+@pytest.mark.parametrize("path", ["/visualization/", "/fl/ui"])
+def test_registered_tester_is_not_refused_the_visualizer_pages(client, monkeypatch, path):
+    _as(client, monkeypatch, "tester", guest=False)
+    assert _status(client, "GET", path) != 403

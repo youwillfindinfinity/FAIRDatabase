@@ -23,8 +23,13 @@ def promote_to_tester(user_id) -> bool:
     return _tester.promote_to_tester(g.db, user_id)
 
 
+def is_already_tester(user_id) -> bool:
+    """True when ``user_id`` already has the tester role on ``g.db`` (False on any error)."""
+    return _tester.is_tester_in_db(g.db, user_id)
+
+
 __all__ = [
-    "is_guest_account", "is_tester", "on_purge", "promote_to_tester",
+    "is_already_tester", "is_guest_account", "is_tester", "on_purge", "promote_to_tester",
     "tester_arch_error", "tester_cap_error", "tester_task_limit_error",
     "tester_task_types_error",
 ]
