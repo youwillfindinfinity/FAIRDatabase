@@ -1,0 +1,13 @@
+# Identifiers looked up on 2026-11-25 by src/standardise/tools/build_concepts.py: ChEBI, PATO, UBERON and NCBI Taxonomy in EBI OLS4 (https://www.ebi.ac.uk/ols4/), LOINC in the NLM Clinical Tables LOINC service (https://clinicaltables.nlm.nih.gov/).
+# This file lists identifiers and the labels they matched, nothing else. Licences: see the homepage of each source: chebi https://www.ebi.ac.uk/chebi/; pato https://github.com/pato-ontology/pato/; uberon https://uberon.org/; ncbitaxon https://www.ncbi.nlm.nih.gov/taxonomy; loinc https://loinc.org/.
+# Columns: concept key, source, identifier, label that matched.
+blood_serum	uberon	UBERON:0001977	blood serum
+pfoa	chebi	CHEBI:35549	perfluorooctanoic acid
+pfos	chebi	CHEBI:39421	perfluorooctane-1-sulfonic acid
+bmi	loinc	LOINC:39156-5	Body mass index (BMI) [Ratio]
+age_years	pato	PATO:0000011	age
+sex	pato	PATO:0000047	biological sex
+hba1c	loinc	LOINC:4548-4	Hemoglobin A1c/Hemoglobin.total in Blood
+escherichia_coli	ncbitaxon	NCBITaxon:562	Escherichia coli
+bifidobacterium_longum	ncbitaxon	NCBITaxon:216816	Bifidobacterium longum
+bacteroides_fragilis	ncbitaxon	NCBITaxon:817	Bacteroides fragilis
