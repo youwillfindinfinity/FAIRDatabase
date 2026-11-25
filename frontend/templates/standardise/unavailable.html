@@ -1,0 +1,10 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise{% endblock %}
+{% block content %}
+{% include "standardise/_chrome.html" %}
+<div class="sd"><div class="sd-panel" role="alert">
+  <h1>Standardise</h1>
+  <p>{{ message }}</p>
+  <p><a href="/dashboard">Back to the dashboard</a></p>
+</div></div>
+{% endblock %}

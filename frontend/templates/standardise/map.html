@@ -1,0 +1,90 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise · Map columns{% endblock %}
+{% block content %}
+{% with step="map" %}{% include "standardise/_chrome.html" %}{% endwith %}
+<div class="sd">
+  <h1>Map the columns to standard terms</h1>
+  <p>Each column has a suggested standard term from the built-in dictionary. Check every suggestion and change
+     the ones that are wrong. Column names are shown as stored (spaces and brackets are removed on upload).</p>
+  <form method="post" action="{{ url_for('standardise_routes.map_columns', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="sd-panel" data-guide="map-table">
+      <table>
+        <thead><tr><th>Column</th><th>Standard term</th><th>How it was found</th><th>Not in the list?</th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr data-column="{{ r.column }}">
+            <td><code style="color:#111">{{ r.column }}</code></td>
+            <td>
+              <select name="concept__{{ r.column }}" aria-label="Standard term for {{ r.column }}">
+                <option value="">No standard term (keep the column as it is)</option>
+                {% for c in options %}
+                  <option value="{{ c.key }}"{% if r.chosen == c.key %} selected{% endif %}>{{ c.display }}{% if c.code %} ({{ c.code }}){% endif %}</option>
+                {% endfor %}
+                <option value="custom"{% if r.chosen == "custom" %} selected{% endif %}>A term from the ontology search</option>
+              </select>
+              <input type="hidden" name="custom_code__{{ r.column }}" value="{{ r.custom[0] }}">
+              <input type="hidden" name="custom_label__{{ r.column }}" value="{{ r.custom[1] }}">
+              <div class="sd-picked" style="color:#111">{% if r.chosen == "custom" and r.custom[1] %}Searched term: {{ r.custom[1] }} ({{ r.custom[0] }}){% endif %}</div>
+            </td>
+            <td>
+              {% if r.suggestion %}
+                {% if r.suggestion.how == "alias" %}Known column name
+                {% elif r.suggestion.how == "unit-in-header" %}Known name with a unit in it ({{ r.suggestion.unit }})
+                {% else %}Similar to a known name, please check{% endif %}
+              {% else %}No suggestion{% endif %}
+            </td>
+            <td>
+              {% if r.can_search %}
+                <input type="text" class="sd-term" maxlength="80" value="{{ r.column|replace('_', ' ') }}" aria-label="Words to search for {{ r.column }}">
+                <button type="button" class="btn btn-secondary-custom btn-sm sd-search" data-column="{{ r.column }}"{% if r.first_search %} data-guide="ols-search"{% endif %}>Search the ontology</button>
+                <div class="sd-hits" style="color:#111"></div>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="sd-note" id="sd-offline" hidden>The ontology service could not be reached, so only the built-in dictionary is available.</p>
+    <p class="sd-note">The search sends the words you type to the European Bioinformatics Institute (EBI), and only when you press the button. No data values are sent.</p>
+    <p class="sd-note">A searched term is checked against the ontology when you confirm; if it does not match exactly (or the service is offline) it is saved and marked unverified.</p>
+    {% if loinc_notice %}<p class="sd-note" id="sd-loinc">{{ loinc_notice }}</p>{% endif %}
+    <button type="submit" class="btn btn-primary-custom" data-guide="save-mapping">Confirm the mapping</button>
+  </form>
+</div>
+<script>
+(function () {
+  var searchUrl = {{ url_for('standardise_routes.search')|tojson }};
+  var offline = document.getElementById("sd-offline");
+  function clear(el) { while (el.firstChild) { el.removeChild(el.firstChild); } }
+  document.querySelectorAll(".sd-search").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var row = btn.closest("tr"), hits = row.querySelector(".sd-hits"), column = btn.getAttribute("data-column");
+      var term = row.querySelector(".sd-term").value.trim();
+      if (term.length < 2) { hits.textContent = "Type at least 2 characters."; return; }
+      clear(hits);
+      fetch(searchUrl + "?q=" + encodeURIComponent(term), { headers: { "Accept": "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          offline.hidden = data.online !== false;
+          if (!data.hits || !data.hits.length) { hits.textContent = data.notice || "No match."; return; }
+          data.hits.forEach(function (h) {
+            var b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-link btn-sm"; b.style.color = "#111";
+            b.textContent = h.label + " (" + h.code + ")";
+            b.addEventListener("click", function () {
+              row.querySelector("select").value = "custom";
+              row.querySelector('input[name="custom_code__' + column + '"]').value = h.code;
+              row.querySelector('input[name="custom_label__' + column + '"]').value = h.label;
+              row.querySelector(".sd-picked").textContent = "Searched term: " + h.label + " (" + h.code + ")";
+              clear(hits);
+            });
+            hits.appendChild(b); hits.appendChild(document.createElement("br"));
+          });
+        })
+        .catch(function () { offline.hidden = false; hits.textContent = "The search is not available."; });
+    });
+  });
+})();
+</script>
+{% endblock %}

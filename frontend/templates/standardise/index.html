@@ -1,0 +1,32 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise{% endblock %}
+{% block content %}
+{% include "standardise/_chrome.html" %}
+<div class="sd">
+  <h1>Standardise a dataset</h1>
+  <p>Give the columns of a dataset standard names, put the numbers in one unit and check the values.
+     The original stays as it is; you get a new, linked dataset.</p>
+  <div class="sd-panel">
+    <table>
+      <thead><tr><th>Dataset</th><th>Description</th><th></th></tr></thead>
+      <tbody>
+      {% for d in datasets %}
+        <tr>
+          <td>{{ d.main_table }}</td>
+          <td>{{ d.description }}</td>
+          <td>
+            {% if d.is_version %}
+              Standardised version
+            {% else %}
+              <a href="{{ url_for('standardise_routes.map_columns', dataset_id=d.id) }}" data-guide="standardise-dataset">Standardise</a>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3">You have no datasets yet. <a href="/dashboard/upload">Upload one</a>.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
