@@ -7,18 +7,21 @@ missing, then each site is read back with the core reader and created through
 from __future__ import annotations
 
 import functools
+import logging
 import re
 
-from kernel import datasets as kd, privacy
+from kernel import datasets as kd, privacy, standardise as ks
 
 from . import recorder
 from .datasets import generate
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
-           "NotSetUp", "identifiers_already_reviewed"]
+           "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset"]
 
+_log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
+_VERSIONS = "_fd.dataset_versions"      # core table of standardisation; may not exist on an older database
 
 
 class LoadError(ValueError):
@@ -32,11 +35,35 @@ class NotSetUp(LoadError):
 NOT_SET_UP = "Demo data loading is not set up on this database yet; ask an admin."
 
 
-def _marker_exists(cur) -> bool:
+def _exists(cur, name) -> bool:
     """Checked on every call, never cached: an admin may apply the migration while the app runs."""
-    cur.execute("SELECT to_regclass(%s)", (_MARKER,))
+    cur.execute("SELECT to_regclass(%s)", (name,))
     row = cur.fetchone()
     return bool(row and row[0])
+
+
+def _marker_exists(cur) -> bool:
+    return _exists(cur, _MARKER)
+
+
+def _derived(cur, sql, params) -> list:
+    """Rows of a query on the standardised copies, in a savepoint of its own: when it fails (the table
+    is missing, a grant is absent) the caller keeps what it already has and only the copies are missed."""
+    try:
+        if not _exists(cur, _VERSIONS):
+            return []
+        cur.execute("SAVEPOINT demo_derived")
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+        cur.execute("RELEASE SAVEPOINT demo_derived")
+        return rows
+    except Exception:  # noqa: BLE001
+        _log.exception("could not look up the standardised copies of demo data")
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT demo_derived")
+        except Exception:  # noqa: BLE001
+            _log.warning("rollback to savepoint failed", exc_info=True)
+        return []
 
 
 def _failed_load_records_nothing(fn):
@@ -153,12 +180,58 @@ def hidden_provider(cur, user_id):
         f"JOIN {_MARKER} d ON d.table_name = m.main_table WHERE d.owner_id <> %s",
         (user_id,),
     )
-    return {r[0] for r in cur.fetchall()}
+    hidden = {r[0] for r in cur.fetchall()}
+    # a standardised copy carries its own demo_hidden flag, so this does not need its source any more
+    hidden |= {r[0] for r in _derived(
+        cur, "SELECT m.table_name FROM _fd.dataset_versions v JOIN _fd.metadata_tables m ON m.id = v.dataset_id "
+        "WHERE v.demo_hidden AND v.owner_id <> %s", (user_id,))}
+    return hidden
 
 
 def demo_main_tables(cur, owner_id) -> list:
     cur.execute(f"SELECT DISTINCT table_name FROM {_MARKER} WHERE owner_id = %s", (owner_id,))
-    return [r[0] for r in cur.fetchall()]
+    tables = [r[0] for r in cur.fetchall()]
+    tables += [r[0] for r in _derived(
+        cur, "SELECT DISTINCT m.main_table FROM _fd.dataset_versions v "
+        "JOIN _fd.metadata_tables m ON m.id = v.dataset_id WHERE v.demo_hidden AND v.owner_id = %s", (owner_id,))]
+    return list(dict.fromkeys(tables))
+
+
+def standardised_versions(db, session_id) -> dict:
+    """``{source dataset id: id of its latest standardised copy}`` for the session's datasets.
+
+    Empty when the standardise tables are missing or the query fails: the board must still load.
+    """
+    try:
+        with db.cursor() as cur:
+            if not (_marker_exists(cur) and _exists(cur, _VERSIONS)):
+                return {}
+            cur.execute(
+                "SELECT v.source_dataset_id, max(v.dataset_id) FROM _fd.dataset_versions v "
+                f"JOIN {_MARKER} d ON d.dataset_id = v.source_dataset_id "
+                "WHERE d.session_id = %s AND v.kind = 'standardised' GROUP BY v.source_dataset_id",
+                (session_id,),
+            )
+            return {r[0]: r[1] for r in cur.fetchall()}
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(db)
+        return {}
+
+
+def unit_conversion_dataset(db, owner_id, dataset_ids):
+    """The first of ``dataset_ids`` whose standardisation would convert units, or None.
+
+    The Show me arrow of the unit mission points at it (for the PFAS story that is Harbourview Clinic).
+    Never raises: the board must load.
+    """
+    try:
+        with db.cursor() as cur:
+            found = ks.rescaling_datasets(cur, owner_id, list(dataset_ids))
+        return found[0] if found else None
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(db)
+        _log.exception("could not find the dataset that needs a unit conversion")
+        return None
 
 
 def drop_user_demo_datasets(cur, owner_id) -> int:

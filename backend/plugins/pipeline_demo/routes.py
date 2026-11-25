@@ -360,9 +360,17 @@ def board():
     show_paths = demo_mode() == "local" and not guests.is_guest_account()
     examples = ([{"site": ref.name, "role": ref.role, "path": str(p.resolve()) if show_paths else p.name}
                  for ref, p in datasets_generate.site_files(story.dataset)] if has_data else [])
+    datasets = loading.session_datasets(g.db, row["id"])
+    # Show me points at the first dataset; for the unit mission, at the first one that needs a conversion
+    guide_dataset_id = datasets[0]["dataset_id"] if datasets else None
+    if datasets and current is not None and current.event == "standardise.units_harmonised":
+        guide_dataset_id = loading.unit_conversion_dataset(
+            g.db, g.user, [d["dataset_id"] for d in datasets]) or guide_dataset_id
     return render_template(
         "pipeline_demo/board.html",
-        datasets=loading.session_datasets(g.db, row["id"]),
+        datasets=datasets,
+        versions=loading.standardised_versions(g.db, row["id"]),
+        guide_dataset_id=guide_dataset_id,
         has_data=has_data,
         files_error=files_error,
         examples=examples,

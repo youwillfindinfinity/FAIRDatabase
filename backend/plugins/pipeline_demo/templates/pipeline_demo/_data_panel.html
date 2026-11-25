@@ -17,7 +17,10 @@
         {% for d in datasets %}
           <li>{{ d.site }}{% if d.role == "held_back" %} (added later){% endif %} —
             <a href="{{ url_for('dashboard_routes.table_preview', table_name=d.first_table) }}">preview</a> ·
-            <a href="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=d.dataset_id) }}"{% if loop.first %} data-guide="review-identifiers"{% endif %}>identifying columns</a>
+            <a href="{{ url_for('pipeline_demo_routes.dataset_identifiers', dataset_id=d.dataset_id) }}"{% if loop.first %} data-guide="review-identifiers"{% endif %}>identifying columns</a> ·
+            <a href="{{ url_for('standardise_routes.map_columns', dataset_id=d.dataset_id) }}"{% if d.dataset_id == guide_dataset_id %} data-guide="standardise"{% endif %}>standardise</a>
+            {% if (versions or {}).get(d.dataset_id) %} ·
+              <a href="{{ url_for('standardise_routes.result', version_id=versions[d.dataset_id]) }}">standardised copy</a>{% endif %}
           </li>
         {% endfor %}
       </ul>
