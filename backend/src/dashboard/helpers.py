@@ -400,7 +400,7 @@ def pg_insert_metadata(cur, schema, table_name, main_table, description, origin,
 
 
 def pg_insert_data_rows(
-    cur, schema, table_name, patient_col, rows, columns, chunk_index
+    cur, schema, table_name, patient_col, rows, columns, chunk_index, hash_ids=True
 ):
     """
     Insert chunked rows into the corresponding PostgreSQL data table.
@@ -463,7 +463,7 @@ def pg_insert_data_rows(
     for row in rows:
         if len(row) < 2:
             continue
-        patient_hash = sha256(row[0].encode()).hexdigest()
+        patient_hash = sha256(row[0].encode()).hexdigest() if hash_ids else row[0]
         values = row[1:][col_start:col_end]
         if len(values) != len(clean_cols):
             continue

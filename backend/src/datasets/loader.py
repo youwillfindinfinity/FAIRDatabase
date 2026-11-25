@@ -3,7 +3,9 @@
 Unlike the upload route, the table name always ends in 8 random hex characters and is
 refused if anything of that name exists. Rows are lists ``[patient_id, *values]`` matching
 ``[patient_col, *columns]``. The caller commits. After success an ``intake.dataset_loaded``
-trace event is emitted (a no-op outside a demo session); the demo records it after the
+trace event is emitted (a no-op outside a demo session; pass ``announce=False`` for a dataset
+derived from one that was already loaded; ``hash_ids=False`` when the first column already holds
+stored keys); the demo records it after the
 request, so the caller must commit before the response is built.
 """
 from __future__ import annotations
@@ -52,7 +54,7 @@ def clean_columns(patient_col, columns):
 
 
 def create_owned_dataset(cur, *, owner_id, name, columns, rows, patient_col,
-                         description="", origin="") -> CreatedDataset:
+                         description="", origin="", announce=True, hash_ids=True) -> CreatedDataset:
     patient, cols = clean_columns(patient_col, columns)
     if not rows:
         raise ValueError("A dataset needs at least one row.")
@@ -78,11 +80,12 @@ def create_owned_dataset(cur, *, owner_id, name, columns, rows, patient_col,
             (table,),
         )
         ids.append(cur.fetchone()[0])
-        h.pg_insert_data_rows(cur, "fd", table, patient, rows, chunk, i)
-    trace.emit(
-        "intake.dataset_loaded",
-        plain=f"Loaded your data: {len(rows)} rows and {width} columns.",     # never the file or dataset name
-        technical={"dataset_id": ids[0], "rows": len(rows), "columns": width},
-        pillar="intake",
-    )
+        h.pg_insert_data_rows(cur, "fd", table, patient, rows, chunk, i, hash_ids=hash_ids)
+    if announce:      # False for a dataset derived from one already loaded (standardisation)
+        trace.emit(
+            "intake.dataset_loaded",
+            plain=f"Loaded your data: {len(rows)} rows and {width} columns.",     # never the file or dataset name
+            technical={"dataset_id": ids[0], "rows": len(rows), "columns": width},
+            pillar="intake",
+        )
     return CreatedDataset(dataset_id=ids[0], table_name=main, chunk_tables=tables)

@@ -150,6 +150,7 @@ def _apply_schema(app, order=None):
         "migrate_schema.sql",
         "rbac_schema.sql",
         "guest_schema.sql",
+        "standardise_schema.sql",
         "demo_schema.sql",
     ]
     try:

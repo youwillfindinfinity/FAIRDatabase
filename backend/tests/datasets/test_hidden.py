@@ -159,3 +159,9 @@ def test_rollback_failure_is_logged_at_warning(caplog):
     with caplog.at_level(logging.WARNING):
         hidden.hidden_tables_for(BadCur(), "u")
     assert any(r.levelno == logging.WARNING and "rollback to savepoint" in r.getMessage() for r in caplog.records)
+
+
+def test_hidden_from_strangers_is_true_only_for_tables_a_provider_hides():
+    hidden.register_hidden_tables(lambda cur, uid: {"demo_p1"})
+    assert hidden.hidden_from_strangers(Cur(), ["demo_p1", "other"]) is True
+    assert hidden.hidden_from_strangers(Cur(), ["other"]) is False

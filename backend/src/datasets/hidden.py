@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-__all__ = ["register_hidden_tables", "hidden_tables_for", "filter_hidden", "clear"]
+__all__ = ["register_hidden_tables", "hidden_tables_for", "filter_hidden", "hidden_from_strangers", "clear"]
 
 _log = logging.getLogger(__name__)
 _providers: list = []
@@ -42,6 +42,12 @@ def filter_hidden(cur, tables, user_id) -> list:
         return tables
     hide = hidden_tables_for(cur, user_id)
     return [t for t in tables if t not in hide]
+
+
+def hidden_from_strangers(cur, tables) -> bool:
+    """True when any of ``tables`` would be hidden from a user who owns nothing: that is demo data."""
+    import uuid
+    return bool(set(tables) & hidden_tables_for(cur, str(uuid.uuid4())))
 
 
 def clear() -> None:
