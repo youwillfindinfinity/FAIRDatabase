@@ -190,3 +190,56 @@ def test_the_dataset_the_guide_points_at_is_the_one_that_needs_a_conversion_and_
     assert r.status_code == 302 and r.headers["Location"].endswith(f"/standardise/{picked[0]}/issues"), flashed(ctx)
     ev = next(e for e in events if e.event == "standardise.units_harmonised")
     assert ev.technical["converted_values"] >= 1
+
+
+# ---- ambiguous dates and commas are asked about, never guessed --------------------------------------------
+
+def ambiguous_dataset(ctx, monkeypatch):
+    rows = [["03/04/2021"], ["05/06/2021"], ["2021-07-08"]]
+    monkeypatch.setattr(store, "read_dataset", lambda cur, source, user: ("pat_no", ["dob"], ["h1", "h2", "h3"], rows))
+    ctx.state["mappings"] = [Mapping("dob", "birth_date")]
+
+
+def test_the_issues_page_asks_day_first_or_month_first(ctx, monkeypatch):
+    ambiguous_dataset(ctx, monkeypatch)
+    html = ctx.get("/standardise/7/issues").get_data(as_text=True)
+    assert 'name="d:dob:ambiguous_date"' in html and 'value="day_first"' in html
+    assert 'value="month_first"' in html and "Day first" in html and "Month first" in html
+
+
+def test_an_unanswered_date_question_creates_nothing_and_an_answer_does(ctx, monkeypatch, events):
+    ambiguous_dataset(ctx, monkeypatch)
+    r = ctx.post("/standardise/7/issues", data={})
+    assert r.status_code == 400 and not ctx.state["created"] and not events
+    r = ctx.post("/standardise/7/issues", data={"d:dob:ambiguous_date": "month_first"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/standardise/result/99")
+    outcome = ctx.state["created"][0]["outcome"]
+    assert [row[0] for row in outcome.rows] == ["2021-03-04", "2021-05-06", "2021-07-08"]
+    assert outcome.report["columns"][0]["date_order"] == {"order": "mdy", "how": "chosen"}
+
+
+# ---- attribution -------------------------------------------------------------------------------------------
+
+def stored_report(monkeypatch):
+    analysis = pipeline.analyse(HEADER, ROWS, SUGGESTED)
+    out = pipeline.apply(analysis, SUGGESTED, {g.key: "missing" for g in analysis.groups.values()}, "pat_no")
+    monkeypatch.setattr(store, "load_report", lambda cur, ds, user: (3, out.report, out.dictionary))
+
+
+def test_the_result_page_credits_the_ontologies_whose_identifiers_it_shows(ctx, monkeypatch):
+    stored_report(monkeypatch)
+    html = ctx.get("/standardise/result/7").get_data(as_text=True)
+    assert "ChEBI (CC BY 4.0)" in html and "UBERON (CC BY 3.0)" in html
+    assert "Term identifiers from" in html and 'href="/standardise/result/7/dictionary.csv"' in html
+
+
+def test_the_dictionary_export_carries_the_credit_line_and_the_loinc_notice(ctx, monkeypatch):
+    from src.standardise import concepts as concept_dictionary
+    stored_report(monkeypatch)
+    monkeypatch.setattr(concept_dictionary, "loinc_notice", lambda: "LOINC NOTICE TEST")
+    r = ctx.get("/standardise/result/7/dictionary.csv")
+    text = r.get_data(as_text=True)
+    assert r.status_code == 200 and r.mimetype == "text/csv" and "attachment" in r.headers["Content-Disposition"]
+    lines = text.splitlines()
+    assert lines[0].startswith("# Term identifiers from ChEBI (CC BY 4.0)") and "# LOINC NOTICE TEST" in lines
+    assert any(l.startswith("column,") for l in lines) and "CHEBI:" in text

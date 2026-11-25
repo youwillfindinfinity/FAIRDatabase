@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .specs import KINDS, ONTOLOGIES, SPECS
 
-__all__ = ["Concept", "ConceptError", "concepts", "get", "by_alias", "loinc_notice", "ID_FILE", "NOTICE_FILE"]
+__all__ = ["Concept", "ConceptError", "concepts", "get", "by_alias", "loinc_notice", "licences", "credit_line",
+           "ID_FILE", "NOTICE_FILE"]
 
 ID_FILE = Path(__file__).resolve().parent / "data" / "concepts.tsv"
 NOTICE_FILE = Path(__file__).resolve().parent / "data" / "loinc_notice.txt"
@@ -116,3 +117,27 @@ def loinc_notice() -> str:
     except OSError:
         return ""
     return " ".join(l.strip() for l in lines if l.strip() and not l.startswith("#"))
+
+
+_SOURCE_NAMES = {"CHEBI": "ChEBI", "PATO": "PATO", "UBERON": "UBERON", "NCBITaxon": "NCBI Taxonomy"}
+
+
+def licences() -> dict:
+    """{ontology: (licence name, licence url)} as read from OLS4 by the builder (``#licence`` lines of the file)."""
+    out = {}
+    if ID_FILE.is_file():
+        for line in ID_FILE.read_text(encoding="utf-8").splitlines():
+            parts = line.split("\t")
+            if parts[0] == "#licence" and len(parts) == 4:
+                out[parts[1]] = (parts[2], parts[3])
+    return out
+
+
+def credit_line(systems) -> str:
+    """The attribution for the ontologies whose identifiers appear (``systems`` such as CHEBI, UBERON), or ''."""
+    lic = licences()
+    parts = []
+    for system in dict.fromkeys(s for s in systems if s in _SOURCE_NAMES):
+        name, _ = lic.get(system.lower(), (None, None))
+        parts.append(f"{_SOURCE_NAMES[system]} ({name})" if name else _SOURCE_NAMES[system])
+    return ("Term identifiers from " + ", ".join(parts) + ". Each ontology's licence applies to its terms.") if parts else ""

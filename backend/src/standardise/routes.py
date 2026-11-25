@@ -6,10 +6,12 @@ CSRF token (``src/csrf.py``). A missing table or a database error gives a plain 
 """
 from __future__ import annotations
 
+import csv
 import dataclasses
+import io
 import logging
 
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from kernel import trace
@@ -19,7 +21,7 @@ from src.dashboard.helpers import assert_can_modify_dataset
 from . import concepts as concept_dictionary, headers, ols, pipeline, store
 from .pipeline import CUSTOM, Mapping, MappingError, UndecidedIssues, UnitNeeded
 from .units import CONVERTIBLE, split_unit_suffix
-from .values import ISSUE_LABELS
+from .values import AMBIGUITY_CHOICES, ISSUE_LABELS
 
 ROLES = ("admin", "curator", "tester")
 UNAVAILABLE = "Standardisation is not set up on this database yet; ask an admin."
@@ -270,25 +272,30 @@ def _issues(cur, source):
     if missing:
         flash("Choose a unit for every concentration column first.", "info")
         return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
-    groups = list(analysis.groups.values())
+    first = {gr.key: (request.form.get(f"d:{gr.key}") or "").strip() for gr in analysis.groups.values()}
+    resolved = pipeline.resolve(analysis, first) if request.method == "POST" else analysis
+    groups = pipeline.page_groups(analysis, first, resolved) if request.method == "POST" \
+        else list(analysis.groups.values())
+
+    def show(status, **extra):
+        return _page("standardise/issues.html", status, source=source, groups=groups, labels=ISSUE_LABELS,
+                     n_rows=analysis.n_rows, ambiguity=AMBIGUITY_CHOICES, **extra)
+
     if request.method == "GET":
-        return _page("standardise/issues.html", source=source, groups=groups, labels=ISSUE_LABELS,
-                     n_rows=analysis.n_rows)
+        return show(200)
     decisions = {gr.key: (request.form.get(f"d:{gr.key}") or "").strip() for gr in groups}
     try:
         outcome = pipeline.apply(analysis, mappings, decisions, patient_column=patient_col)
     except UndecidedIssues:
         flash("Decide what to do with every problem first.", "warning")
-        return _page("standardise/issues.html", 400, source=source, groups=groups, labels=ISSUE_LABELS,
-                     n_rows=analysis.n_rows, decisions=decisions)
+        return show(400, decisions=decisions)
     except UnitNeeded:
         flash("Choose a unit for every concentration column first.", "info")
         return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
     if not outcome.rows:
         flash("Every row would be dropped, so there would be nothing left. Keep or blank some values instead.",
               "warning")
-        return _page("standardise/issues.html", 400, source=source, groups=groups, labels=ISSUE_LABELS,
-                     n_rows=analysis.n_rows, decisions=decisions)
+        return show(400, decisions=decisions)
     try:
         made = store.create_version(cur, owner_id=g.user, source=source, patient_col=patient_col,
                                     patients=patients, outcome=outcome)
@@ -325,7 +332,51 @@ def _result(cur, source):
         abort(404)
     source_id, report, dictionary = found
     return _page("standardise/result.html", source=source, source_id=source_id, report=report,
-                 dictionary=dictionary, labels=ISSUE_LABELS)
+                 dictionary=dictionary, labels=ISSUE_LABELS, credit=_credit(dictionary))
+
+
+def _credit(dictionary):
+    systems = [d.get("system") for d in dictionary] + [(d.get("specimen") or {}).get("system") for d in dictionary]
+    return concept_dictionary.credit_line(systems)
+
+
+def _dictionary_csv(cur, source):
+    found = store.load_report(cur, source["id"], g.user)
+    if found is None:
+        abort(404)
+    dictionary = found[2]
+    out = io.StringIO()
+    for line in (_credit(dictionary), concept_dictionary.loinc_notice()):
+        if line:
+            out.write(f"# {line}\n")
+    fields = ["column", "source_column", "concept", "label", "system", "code", "code_label", "type", "unit_ucum",
+              "role", "specimen", "code_set", "verified"]
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(fields)
+    for d in dictionary:
+        row = []
+        for f in fields:
+            v = d.get(f)
+            if f == "specimen":
+                v = (v or {}).get("code")
+            elif f == "code_set":
+                v = " ".join(v) if v else ""
+            row.append("" if v is None else v)
+        writer.writerow([_csv_safe(v) for v in row])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="data_dictionary_{source["id"]}.csv"'})
+
+
+def _csv_safe(value):
+    """A cell that starts like a formula is prefixed, so a spreadsheet shows it as text."""
+    text = str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else value
+
+
+@routes.get("/result/<int:version_id>/dictionary.csv")
+@login_required(*ROLES)
+def result_dictionary(version_id):
+    return _guard(version_id, _dictionary_csv, allow_version=True)
 
 
 @routes.get("/result/<int:version_id>")

@@ -30,7 +30,7 @@
     </table>
     {% if report.issues %}
       <h3 style="font-size:1rem" class="mt-3">Problem values and what was decided</h3>
-      <ul>{% for i in report.issues %}<li>{{ i.column }}: {{ labels[i.kind] }}, {{ i.count }} values: {{ {"missing": "set as missing", "drop": "rows dropped", "keep": "kept"}[i.action] }}</li>{% endfor %}</ul>
+      <ul>{% for i in report.issues %}<li>{{ i.column }}: {{ labels[i.kind] }}, {{ i.count }} values: {{ {"missing": "set as missing", "drop": "rows dropped", "keep": "kept", "day_first": "read day first", "month_first": "read month first", "decimal": "read as decimal commas", "thousands": "read as thousands separators"}[i.action] }}</li>{% endfor %}</ul>
     {% endif %}
     <h3 style="font-size:1rem" class="mt-3">Assumptions</h3>
     <ul>{% for a in report.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
@@ -54,6 +54,8 @@
       </tbody>
     </table>
     <p class="mt-2 mb-0">Columns marked identifier are never used to train models. A concept without an identifier is local to this platform. An identifier marked unverified came from a searched term that did not match the ontology exactly (or was saved offline).</p>
+    {% if credit %}<p class="mt-2 mb-0" id="sd-credit">{{ credit }}</p>{% endif %}
+    <p class="mt-2 mb-0"><a href="{{ url_for('standardise_routes.result_dictionary', version_id=source.id) }}">Download the data dictionary (CSV)</a></p>
     {% if loinc_notice %}<p class="mt-2 mb-0" id="sd-loinc">{{ loinc_notice }}</p>{% endif %}
   </div>
   <a href="{{ url_for('standardise_routes.index') }}">Back to the list of datasets</a>

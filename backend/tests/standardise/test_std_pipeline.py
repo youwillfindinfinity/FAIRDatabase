@@ -197,3 +197,118 @@ def test_a_searched_term_is_marked_verified_or_not_in_the_dictionary():
     for verified in (True, False):
         m = [Mapping("water", CUSTOM, None, "CHEBI:15377", "water", "ols" if verified else "user", verified)]
         assert run(["water"], [["1"]], m, {}).dictionary[-1]["verified"] is verified
+
+
+# ---- ambiguity: the order of dates and the meaning of commas are decided per column, never guessed ----------
+
+def amb(header, rows, m):
+    return pipeline.analyse(header, rows, m, TODAY)
+
+
+def test_slash_dates_with_a_day_above_12_are_read_day_first_and_the_report_says_how():
+    rows = [["13/04/2021"], ["03/04/2021"]]
+    out = run(["dob"], rows, [Mapping("dob", "birth_date")], {})
+    assert [r[0] for r in out.rows] == ["2021-04-13", "2021-04-03"]
+    col = out.report["columns"][0]
+    assert col["date_order"] == {"order": "dmy", "how": "inferred"}
+    assert any("day first" in a and "inferred" in a for a in out.report["assumptions"])
+
+
+def test_slash_dates_with_a_second_part_above_12_are_read_month_first():
+    out = run(["dob"], [["04/13/2021"], ["03/04/2021"]], [Mapping("dob", "birth_date")], {})
+    assert [r[0] for r in out.rows] == ["2021-04-13", "2021-03-04"]
+    assert out.report["columns"][0]["date_order"] == {"order": "mdy", "how": "inferred"}
+
+
+@pytest.mark.parametrize("rows", [[["03/04/2021"], ["05/06/2021"]], [["13/04/2021"], ["04/13/2021"], ["03/04/2021"]]])
+def test_dates_that_cannot_be_ordered_are_an_issue_and_nothing_is_guessed(rows):
+    m = [Mapping("dob", "birth_date")]
+    analysis = amb(["dob"], rows, m)
+    g = analysis.groups[("dob", "ambiguous_date")]
+    assert g.key == "dob:ambiguous_date" and g.count >= 2
+    with pytest.raises(pipeline.UndecidedIssues):
+        pipeline.apply(analysis, m, {}, today=TODAY)
+    with pytest.raises(pipeline.UndecidedIssues):                  # "keep" is not an answer to this question
+        pipeline.apply(analysis, m, {"dob:ambiguous_date": "keep"}, today=TODAY)
+
+
+def test_the_user_chooses_day_first_month_first_or_missing_for_dates():
+    rows = [["03/04/2021"], ["05/06/2021"], ["2021-07-08"]]
+    m = [Mapping("dob", "birth_date")]
+    day = run(["dob"], rows, m, {"dob:ambiguous_date": "day_first"})
+    assert [r[0] for r in day.rows] == ["2021-04-03", "2021-06-05", "2021-07-08"]
+    assert day.report["columns"][0]["date_order"] == {"order": "dmy", "how": "chosen"}
+    assert day.report["issues"] == [{"column": "dob", "kind": "ambiguous_date", "count": 2, "action": "day_first"}]
+    month = run(["dob"], rows, m, {"dob:ambiguous_date": "month_first"})
+    assert [r[0] for r in month.rows] == ["2021-03-04", "2021-05-06", "2021-07-08"]
+    gone = run(["dob"], rows, m, {"dob:ambiguous_date": "missing"})
+    assert [r[0] for r in gone.rows] == [None, None, "2021-07-08"] and gone.report["values_set_missing"] == 2
+
+
+def test_a_choice_can_reveal_further_problems_that_need_their_own_decision():
+    rows = [["13/04/2021"], ["04/13/2021"], ["03/04/2021"]]        # conflicting evidence
+    m = [Mapping("dob", "birth_date")]
+    analysis = amb(["dob"], rows, m)
+    with pytest.raises(pipeline.UndecidedIssues) as err:
+        pipeline.apply(analysis, m, {"dob:ambiguous_date": "day_first"}, today=TODAY)
+    assert [g.key for g in err.value.groups] == ["dob:bad_date"]
+    out = pipeline.apply(analysis, m, {"dob:ambiguous_date": "day_first", "dob:bad_date": "drop"}, today=TODAY)
+    assert [r[0] for r in out.rows] == ["2021-04-13", "2021-04-03"]
+    assert [g.key for g in pipeline.page_groups(analysis, {"dob:ambiguous_date": "day_first"})] == \
+        ["dob:ambiguous_date", "dob:bad_date"]
+
+
+def test_a_decimal_comma_is_inferred_from_the_other_values_of_the_column():
+    out = run(["s"], [["2,5"], ["1,234"], ["3"]], [Mapping("s", "infant_shannon_12m")], {})
+    assert out.report["columns"][0]["number_style"] == {"style": "decimal", "how": "inferred"}
+    assert [r[0] for r in out.rows] == ["2.5", "1.234", "3"]
+
+
+def test_thousands_commas_are_inferred_too():
+    out = run(["x"], [["1,234,567"], ["2,500"]], [Mapping("x", "infant_shannon_12m")], {"x:above_range": "keep"})
+    assert out.rows[0][0] == "1.23457e+06" and out.report["columns"][0]["number_style"]["style"] == "thousands"
+
+
+def test_a_column_of_only_three_digit_commas_is_ambiguous_until_the_user_decides():
+    m = [Mapping("bmi", "bmi")]
+    analysis = amb(["bmi"], [["1,234"], ["25"], ["2,500"]], m)
+    assert analysis.groups[("bmi", "ambiguous_number")].count == 2
+    with pytest.raises(pipeline.UndecidedIssues):
+        pipeline.apply(analysis, m, {}, today=TODAY)
+    dec = run(["bmi"], [["1,234"], ["25"], ["2,500"]], m, {"bmi:ambiguous_number": "decimal",
+                                                           "bmi:below_range": "keep"})
+    assert [r[0] for r in dec.rows] == ["1.234", "25", "2.5"] and dec.report["columns"][0]["number_style"]["how"] == "chosen"
+    thou = run(["bmi"], [["1,234"], ["25"], ["2,500"]], m, {"bmi:ambiguous_number": "thousands",
+                                                            "bmi:above_range": "keep"})
+    assert thou.rows[0][0] == "1234"
+    gone = run(["bmi"], [["1,234"], ["25"], ["2,500"]], m, {"bmi:ambiguous_number": "missing"})
+    assert [r[0] for r in gone.rows] == [None, "25", None] and gone.report["values_set_missing"] == 2
+
+
+def test_an_underscore_is_not_a_number():
+    analysis = amb(["bmi"], [["1_000"], ["22"]], [Mapping("bmi", "bmi")])
+    assert analysis.groups[("bmi", "not_a_number")].examples == ["1_000"]
+
+
+def test_blank_cells_are_null_in_the_copy_and_dropped_rows_are_not_counted_as_set_missing():
+    m = [Mapping("pfoa", "pfoa", "ng/mL")]
+    out = run(["pfoa", "note"], [["1", ""], ["-1", "x"], ["-2", "  "]], m, {"pfoa:negative": "drop"})
+    assert out.rows == [["1", None]]
+    both = run(["pfoa", "pfos"], [["-1", "-2"], ["3", "4"]], [Mapping("pfoa", "pfoa", "ng/mL"),
+                                                               Mapping("pfos", "pfos", "ng/mL")],
+               {"pfoa:negative": "missing", "pfos:negative": "drop"})
+    assert both.report["values_set_missing"] == 0 and both.rows == [["3", "4"]]
+
+
+def test_sex_codes_add_the_iso_5218_assumption():
+    out = run(["sex"], [["1"], ["2"]], [Mapping("sex", "sex")], {})
+    assert any("ISO 5218" in a for a in out.report["assumptions"])
+    assert not any("ISO 5218" in a for a in run(["bmi"], [["22"]], [Mapping("bmi", "bmi")], {}).report["assumptions"])
+
+
+def test_an_unmapped_column_with_leading_zeros_or_identifier_values_is_text():
+    out = run(["code", "postal", "count"], [["007", "1234 AB", "5"], ["012", "5678 CD", "6"]], [], {})
+    by = {d["column"]: d for d in out.dictionary}
+    assert by["code"]["type"] == "text" and by["postal"]["type"] == "text" and by["count"]["type"] == "number"
+    flagged = run(["mother_name", "age_x"], [["1", "2"]], [], {})
+    assert {d["column"]: d["type"] for d in flagged.dictionary}["mother_name"] == "text"

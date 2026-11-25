@@ -96,3 +96,22 @@ def test_the_loinc_notice_file_exists_and_is_not_empty():
 def test_a_missing_notice_file_gives_an_empty_text(monkeypatch, tmp_path):
     monkeypatch.setattr(concepts, "NOTICE_FILE", tmp_path / "nope.txt")
     assert concepts.loinc_notice() == ""
+
+
+def test_each_ontology_has_a_licence_read_from_its_source():
+    lic = concepts.licences()
+    assert set(lic) == {"chebi", "pato", "uberon", "ncbitaxon"}
+    for name, url in lic.values():
+        assert name and url.startswith("http")
+
+
+def test_the_credit_line_names_only_the_sources_in_use(monkeypatch):
+    monkeypatch.setattr(concepts, "licences", lambda: {"chebi": ("CC BY 4.0", "https://x/by"),
+                                                       "uberon": ("CC BY 3.0", "https://x/by3")})
+    line = concepts.credit_line(["CHEBI", "UBERON", "LOINC", None])
+    assert "ChEBI (CC BY 4.0)" in line and "UBERON (CC BY 3.0)" in line and "PATO" not in line
+    assert concepts.credit_line([None]) == ""
+
+
+def test_the_licence_lines_do_not_disturb_the_identifier_rows():
+    assert len(concepts.concepts()) == len(SPECS) and concepts.get("pfoa").code.startswith("CHEBI:")

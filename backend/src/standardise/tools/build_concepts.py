@@ -25,6 +25,7 @@ from src.standardise.specs import SPECS  # noqa: E402
 
 OUT = HERE.parent / "data" / "concepts.tsv"
 OLS = "https://www.ebi.ac.uk/ols4/api/search"
+OLS_V2 = "https://www.ebi.ac.uk/ols4/api/v2/ontologies"
 NLM = "https://clinicaltables.nlm.nih.gov/api/loinc_items/v3/search"
 TODAY = datetime.date.today().isoformat()
 HOMEPAGES = {
@@ -53,6 +54,12 @@ def lookup_loinc(long_name):
     return (f"LOINC:{hits[0][0]}", hits[0][1]) if len(hits) == 1 else None
 
 
+def lookup_licence(ontology):
+    """(label, url) of the licence OLS4 states for the ontology; None when it states none."""
+    lic = _get(f"{OLS_V2}/{ontology}").get("license") or {}
+    return (lic["label"], lic["url"]) if lic.get("label") and lic.get("url") else None
+
+
 def main():
     found, missing = [], []
     for spec in SPECS:
@@ -67,6 +74,12 @@ def main():
         time.sleep(0.2)
     if missing:
         sys.exit(f"{len(missing)} labels have no unique exact match, nothing written: {missing}")
+    licences = {}
+    for ontology in sorted({f[1] for f in found} - {"loinc"}):
+        hit = lookup_licence(ontology)
+        if hit is None:
+            sys.exit(f"OLS4 states no licence for {ontology}, nothing written")
+        licences[ontology] = hit
     codes = [f[2] for f in found]
     if len(set(codes)) != len(codes):
         sys.exit(f"two concepts resolved to the same identifier, nothing written: {codes}")
@@ -78,8 +91,11 @@ def main():
         "homepage of each source: " + "; ".join(f"{k} {v}" for k, v in HOMEPAGES.items()) + ".",
         "Columns: concept key, source, identifier, label that matched.",
     ]
+    header.append("Licences as stated by OLS4 (/api/v2/ontologies/<id>): " + "; ".join(
+        f"{k} {v[0]}" for k, v in licences.items()) + ". LOINC: see loinc_notice.txt.")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("".join(f"# {h}\n" for h in header)
+                   + "".join(f"#licence\t{k}\t{v[0]}\t{v[1]}\n" for k, v in licences.items())
                    + "".join("\t".join(row) + "\n" for row in found), encoding="utf-8")
     print(f"wrote {OUT} ({len(found)} rows)")
 

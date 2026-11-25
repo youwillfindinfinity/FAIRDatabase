@@ -19,7 +19,7 @@
             <td>{{ g.count }}</td>
             <td>{{ g.examples|join(", ") }}</td>
             <td>
-              {% for value, text in [("missing", "Set the value as missing"), ("drop", "Drop the row"), ("keep", "Keep it")] %}
+              {% for value, text in ambiguity.get(g.kind, [("missing", "Set the value as missing"), ("drop", "Drop the row"), ("keep", "Keep it")]) %}
                 <label style="display:block;color:#111"><input type="radio" name="d:{{ g.key }}" value="{{ value }}"
                   {% if decisions and decisions.get(g.key) == value %}checked{% endif %} required> {{ text }}</label>
               {% endfor %}
@@ -28,7 +28,7 @@
         {% endfor %}
         </tbody>
       </table>
-      <p class="mt-2 mb-0">"Set as missing" empties the cell, "Drop the row" removes the whole row, "Keep it" leaves the value as it is.</p>
+      <p class="mt-2 mb-0">"Set as missing" empties the cell, "Drop the row" removes the whole row, "Keep it" leaves the value as it is. Where day and month, or a comma, could be read two ways, the platform does not guess: choose the reading that matches how your hospital writes it, or set those values as missing. Answering such a question can show further problems, so you may be asked once more.</p>
       {% else %}
       <p class="mb-0">No problem values were found.</p>
       {% endif %}
