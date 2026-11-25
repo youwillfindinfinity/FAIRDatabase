@@ -243,3 +243,8 @@ def test_the_dictionary_export_carries_the_credit_line_and_the_loinc_notice(ctx,
     lines = text.splitlines()
     assert lines[0].startswith("# Term identifiers from ChEBI (CC BY 4.0)") and "# LOINC NOTICE TEST" in lines
     assert any(l.startswith("column,") for l in lines) and "CHEBI:" in text
+
+
+def test_the_dataset_is_locked_before_its_rows_are_read(ctx):
+    ctx.post("/standardise/7/issues", data={"d:PFOAnmolL:negative": "missing", "d:PFOSnmolL:negative": "missing"})
+    assert ctx.state["order"][:2] == ["lock", "read"]

@@ -1,4 +1,6 @@
 """Standardise pages, part 1: access, the list, the mapping step and the term search (no database)."""
+import re
+
 import pytest
 
 from src.auth import decorators
@@ -11,7 +13,8 @@ from std_helpers import HEADER, SUGGESTED, flashed, form_for_suggestions
 
 @pytest.mark.parametrize("path", ["/standardise/", "/standardise/7/map", "/standardise/search?q=water"])
 def test_anonymous_is_sent_away(ctx, path):
-    assert ctx.application.test_client().get(path).status_code == 302
+    client = ctx.application.test_client()
+    assert (client.post("/standardise/search", data={"q": "water"}) if "search" in path else client.get(path)).status_code == 302
 
 
 @pytest.mark.parametrize("role", ["visualizer", "accessor"])
@@ -186,20 +189,85 @@ def test_a_searched_term_without_a_valid_identifier_is_refused(ctx, code, label)
     assert ctx.post("/standardise/7/map", data=data).status_code == 400
 
 
+def search(ctx, term="water", **kw):
+    return ctx.post("/standardise/search", data={"q": term}, **kw)
+
+
 def test_the_search_endpoint_answers_online(ctx, monkeypatch):
     hit = {"code": "CHEBI:15377", "label": "water", "ontology": "chebi"}
     monkeypatch.setattr(ols, "search", lambda term: [hit])
-    assert ctx.get("/standardise/search?q=water").get_json() == {"online": True, "hits": [hit]}
+    assert search(ctx).get_json() == {"online": True, "hits": [hit]}
+
+
+def test_the_search_term_is_not_in_the_url_and_a_get_is_refused(ctx):
+    assert ctx.get("/standardise/search?q=water").status_code == 405
+
+
+def test_the_search_endpoint_needs_the_csrf_token(ctx):
+    ctx.application.config["CSRF_ENABLED"] = True
+    assert search(ctx).status_code == 400
+
+
+def test_the_search_endpoint_is_rate_limited_per_user(ctx, monkeypatch):
+    monkeypatch.setattr(ols, "search", lambda term: [])
+    with ctx.session_transaction() as s:
+        s["user"] = "rate-limit-test-user"
+    codes = [search(ctx).status_code for _ in range(32)]
+    assert codes[:30] == [200] * 30 and codes[30:] == [429, 429]
 
 
 def test_the_search_endpoint_falls_back_to_the_dictionary_when_offline(ctx, monkeypatch):
     def offline(term):
         raise ols.OlsOffline("down")
     monkeypatch.setattr(ols, "search", offline)
-    body = ctx.get("/standardise/search?q=water").get_json()
+    body = search(ctx).get_json()
     assert body["online"] is False and body["hits"] == [] and "built-in dictionary" in body["notice"]
 
 
 def test_the_search_endpoint_refuses_a_bad_term(ctx):
-    r = ctx.get("/standardise/search?q=a")
+    r = search(ctx, "a")
     assert r.status_code == 400 and r.get_json()["hits"] == []
+
+
+# ---- review fixes -----------------------------------------------------------------------------------------------
+
+def test_the_search_box_is_prefilled_only_for_columns_the_detector_does_not_flag(ctx):
+    html = ctx.get("/standardise/7/map").get_data(as_text=True)
+    box = lambda column: re.search(r'<input type="text" class="sd-term"[^>]*value="([^"]*)"[^>]*aria-label="Words to search for '
+                                   + re.escape(column) + '"', html)
+    flagged = [c for c in HEADER if "name" in c.lower() or "postcode" in c.lower() or "birth" in c.lower()]
+    assert flagged
+    for column in flagged:
+        m = box(column)
+        assert m is None or m.group(1) == ""                 # an identifier column: empty (or no box at all)
+    assert 'value="shannon index 12mo"' in html               # a safe column keeps its column name
+    assert "filled in with the column name where it is safe" in html and "Your data is never sent." in html
+
+
+def test_the_ontology_checks_run_before_the_database_is_touched_and_are_capped_at_ten(ctx, monkeypatch):
+    assert std_routes.MAX_VERIFY == 10
+    monkeypatch.setattr(std_routes, "MAX_VERIFY", 3)          # the same rule with fewer columns than the cap
+    calls, order = [], []
+    monkeypatch.setattr(ols, "verify", lambda code, label: order.append("verify") or calls.append(code) or True)
+    monkeypatch.setattr(store, "tables_ready", lambda cur: order.append("db") or True)
+    data = form_for_suggestions()
+    for n, column in enumerate(HEADER[:5]):
+        data.update({f"concept__{column}": "custom", f"custom_code__{column}": f"CHEBI:{100 + n}",
+                     f"custom_label__{column}": f"term {n}"})
+    r = ctx.post("/standardise/7/map", data=data)
+    assert r.status_code == 302 and len(calls) == 3
+    assert order[0] == "verify" and order.index("db") > max(i for i, o in enumerate(order) if o == "verify")
+    saved = {m.column: m for m in ctx.state["saved"][0]}
+    assert [saved[c].verified for c in HEADER[:5]] == [True] * 3 + [False, False]
+    assert [saved[c].source for c in HEADER[3:5]] == ["user", "user"]
+    assert any("first 3" in m for m in flashed(ctx))
+
+
+def test_the_next_units_link_is_always_there_but_disabled_until_a_mapping_is_saved(ctx):
+    ctx.state["mappings"] = []
+    html = ctx.get("/standardise/7/map").get_data(as_text=True)
+    assert 'data-guide="next-units"' in html and 'aria-disabled="true"' in html and "confirm the mapping first" in html.lower()
+    assert 'href="/standardise/7/units"' not in html
+    ctx.state["mappings"] = list(SUGGESTED)
+    html = ctx.get("/standardise/7/map").get_data(as_text=True)
+    assert 'href="/standardise/7/units"' in html and 'aria-disabled="true"' not in html.split("next-units")[0][-200:]

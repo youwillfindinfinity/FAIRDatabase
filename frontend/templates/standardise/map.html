@@ -35,7 +35,7 @@
             </td>
             <td>
               {% if r.can_search %}
-                <input type="text" class="sd-term" maxlength="80" value="{{ r.column|replace('_', ' ') }}" aria-label="Words to search for {{ r.column }}">
+                <input type="text" class="sd-term" maxlength="80" value="{{ r.column|replace('_', ' ') if r.prefill else '' }}" aria-label="Words to search for {{ r.column }}">
                 <button type="button" class="btn btn-secondary-custom btn-sm sd-search" data-column="{{ r.column }}"{% if r.first_search %} data-guide="ols-search"{% endif %}>Search the ontology</button>
                 <div class="sd-hits" style="color:#111"></div>
               {% endif %}
@@ -46,16 +46,18 @@
       </table>
     </div>
     <p class="sd-note" id="sd-offline" hidden>The ontology service could not be reached, so only the built-in dictionary is available.</p>
-    <p class="sd-note">The search sends the words you type to the European Bioinformatics Institute (EBI), and only when you press the button. No data values are sent.</p>
+    <p class="sd-note">This sends the words in the box (filled in with the column name where it is safe) to EBI's ontology service. Your data is never sent.</p>
     <p class="sd-note">A searched term is checked against the ontology when you confirm; if it does not match exactly (or the service is offline) it is saved and marked unverified.</p>
     {% if loinc_notice %}<p class="sd-note" id="sd-loinc">{{ loinc_notice }}</p>{% endif %}
     <button type="submit" class="btn btn-primary-custom" data-guide="save-mapping">Confirm the mapping</button>
-    {% if saved %}<a class="ms-3" href="{{ url_for('standardise_routes.units', dataset_id=source.id) }}" data-guide="next-units">Go on to the units →</a>{% endif %}
+    {% if saved %}<a class="ms-3" href="{{ url_for('standardise_routes.units', dataset_id=source.id) }}" data-guide="next-units">Go on to the units →</a>
+    {% else %}<span class="ms-3" style="color:#555" aria-disabled="true" data-guide="next-units">Go on to the units → (confirm the mapping first)</span>{% endif %}
   </form>
 </div>
 <script>
 (function () {
   var searchUrl = {{ url_for('standardise_routes.search')|tojson }};
+  var csrfToken = {{ csrf_token()|tojson }};
   var offline = document.getElementById("sd-offline");
   function clear(el) { while (el.firstChild) { el.removeChild(el.firstChild); } }
   document.querySelectorAll(".sd-search").forEach(function (btn) {
@@ -64,7 +66,8 @@
       var term = row.querySelector(".sd-term").value.trim();
       if (term.length < 2) { hits.textContent = "Type at least 2 characters."; return; }
       clear(hits);
-      fetch(searchUrl + "?q=" + encodeURIComponent(term), { headers: { "Accept": "application/json" } })
+      fetch(searchUrl, { method: "POST", headers: { "Accept": "application/json", "X-CSRFToken": csrfToken },
+                         body: new URLSearchParams({ q: term, csrf_token: csrfToken }) })
         .then(function (r) { return r.json(); })
         .then(function (data) {
           offline.hidden = data.online !== false;

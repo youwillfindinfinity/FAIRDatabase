@@ -38,17 +38,19 @@ def search(term, rows=8, opener=urllib.request.urlopen):
         raise ValueError("Type 2 to 80 characters to search.")
     query = urllib.parse.urlencode({"q": term, "type": "class", "rows": rows,
                                     "fieldList": "obo_id,label,ontology_name"})
+    hits, seen = [], set()
     try:
         with opener(f"{OLS_URL}?{query}", timeout=TIMEOUT) as response:
             docs = json.load(response)["response"]["docs"]
-    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as exc:
+        for d in docs:
+            if not isinstance(d, dict):
+                continue
+            code, label = d.get("obo_id"), d.get("label")
+            if valid_code(code) and valid_label(label) and code not in seen:
+                seen.add(code)
+                hits.append({"code": code, "label": label.strip(), "ontology": str(d.get("ontology_name", ""))[:20]})
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise OlsOffline("The ontology service could not be reached.") from exc
-    hits, seen = [], set()
-    for d in docs:
-        code, label = d.get("obo_id"), d.get("label")
-        if valid_code(code) and valid_label(label) and code not in seen:
-            seen.add(code)
-            hits.append({"code": code, "label": label.strip(), "ontology": str(d.get("ontology_name", ""))[:20]})
     return hits
 
 

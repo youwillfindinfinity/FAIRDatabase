@@ -82,3 +82,8 @@ def test_verify_is_none_when_offline():
     def opener(url, timeout):
         raise OSError("net")
     assert ols.verify("CHEBI:15377", "water", opener=opener) is None
+
+
+@pytest.mark.parametrize("docs", [[None, 3, "text", ["x"]], [{"obo_id": 5, "label": ["x"]}], "oops", [{"obo_id": "CHEBI:1", "label": 7}]])
+def test_a_malformed_answer_gives_an_empty_result_not_an_error(docs):
+    assert ols.search("water", opener=opener_for({"response": {"docs": docs}})) == []

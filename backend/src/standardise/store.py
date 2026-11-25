@@ -15,7 +15,7 @@ from src.datasets.names import assert_safe_name
 from .pipeline import Mapping
 
 __all__ = ["TABLES", "DatasetProblem", "tables_ready", "own_dataset", "list_datasets", "version_row",
-           "latest_version", "read_header", "read_dataset", "load_mappings", "save_mappings", "save_units", "create_version",
+           "latest_version", "lock_dataset", "read_header", "read_dataset", "load_mappings", "save_mappings", "save_units", "create_version",
            "load_report", "MAX_ROWS", "MAX_CELLS"]
 
 TABLES = ("_fd.dataset_versions", "_fd.std_mappings", "_fd.std_reports")
@@ -33,12 +33,14 @@ def tables_ready(cur) -> bool:
 
     Checked on every call, never cached: an admin may apply the SQL while the app runs. A table that
     exists but was not granted to the app role (a manual apply that skipped the GRANT) counts as missing.
+    All four rights are needed, each checked on its own.
     """
+    check = " AND ".join(f"has_table_privilege(to_regclass(%s), '{right}')"
+                         for right in ("SELECT", "INSERT", "UPDATE", "DELETE"))   # one call per right: a list means ANY
     for name in TABLES:
         cur.execute(
-            "SELECT CASE WHEN to_regclass(%s) IS NULL THEN false "
-            "ELSE has_table_privilege(to_regclass(%s), 'SELECT,INSERT') END",
-            (name, name),
+            f"SELECT CASE WHEN to_regclass(%s) IS NULL THEN false ELSE ({check}) END",
+            (name,) * 5,
         )
         row = cur.fetchone()
         if not (row and row[0]):
@@ -69,7 +71,7 @@ def list_datasets(cur, user_id) -> list:
     rows = [{"id": r[0], "main_table": r[1], "description": r[2] or ""} for r in cur.fetchall()]
     cur.execute(
         "SELECT source_dataset_id, max(dataset_id), count(*) FROM _fd.dataset_versions "
-        "WHERE owner_id = %s GROUP BY source_dataset_id",
+        "WHERE owner_id = %s AND kind = 'standardised' GROUP BY source_dataset_id",
         (user_id,),
     )
     versions = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
@@ -176,6 +178,12 @@ def save_units(cur, dataset_id, owner_id, units):
         )
 
 
+def lock_dataset(cur, dataset_id):
+    """Hold a transaction-long lock for this dataset, so two standardisations of it run one after the other.
+    Take it BEFORE reading the rows, so what is read is what the copy is built from."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"std:{dataset_id}",))
+
+
 def create_version(cur, *, owner_id, source, patient_col, patients, outcome):
     """Write the standardised table as a new dataset, link it to ``source`` and store its report and
     dictionary. Returns the loader's ``CreatedDataset``. The source is not touched.
@@ -185,7 +193,7 @@ def create_version(cur, *, owner_id, source, patient_col, patients, outcome):
     the original and the copy, and vertical learning, keep working. The version is flagged
     ``demo_hidden`` when the source is hidden demo data, so hiding does not depend on the source later.
     """
-    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"std:{source['id']}",))
+    lock_dataset(cur, source["id"])          # already held when the caller took it before reading
     rows = [[patients[i], *values] for i, values in zip(outcome.kept, outcome.rows)]
     cur.execute("SELECT table_name FROM _fd.metadata_tables WHERE main_table = %s AND owner_id = %s",
                 (source["main_table"], owner_id))

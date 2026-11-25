@@ -40,7 +40,12 @@ def test_tables_ready_needs_all_three_tables():
 def test_tables_ready_asks_for_select_and_insert_rights_not_only_existence():
     cur = Cur()
     store.tables_ready(cur)
-    assert all("has_table_privilege" in s and "'SELECT,INSERT'" in s and "to_regclass" in s for s in cur.sql)
+    for sql in cur.sql:
+        assert "to_regclass" in sql
+        # one call per right, joined with AND: a list such as 'SELECT,INSERT' is true when ANY of them is held
+        for right in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            assert f"has_table_privilege(to_regclass(%s), '{right}')" in sql
+        assert sql.count(" AND ") == 3 and "'SELECT,INSERT'" not in sql
 
 
 def test_own_dataset_filters_by_owner():
@@ -164,6 +169,19 @@ def test_load_report_accepts_json_text_or_parsed_json():
     assert store.load_report(text, 99, "u1") == (7, {"a": 1}, [{"c": 1}])
     assert store.load_report(Cur(), 99, "u1") is None
     assert "owner_id = %s" in parsed.sql[0]
+
+
+def test_list_datasets_counts_only_standardised_versions():
+    cur = Cur({"SELECT DISTINCT ON": [(1, "orig", "d")], "SELECT source_dataset_id, max": [(1, 2, 1)]})
+    store.list_datasets(cur, "u1")
+    counted = next(s for s in cur.sql if s.startswith("SELECT source_dataset_id, max"))
+    assert "kind = 'standardised'" in counted
+
+
+def test_lock_dataset_takes_a_transaction_advisory_lock_per_dataset():
+    cur = Cur()
+    store.lock_dataset(cur, 7)
+    assert cur.sql == ["SELECT pg_advisory_xact_lock(hashtext(%s))"] and cur.params == [("std:7",)]
 
 
 def test_list_datasets_marks_versions():

@@ -15,8 +15,11 @@ from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, rende
 from werkzeug.exceptions import HTTPException
 
 from kernel import trace
+from config import limiter
 from src.auth.decorators import login_required
 from src.dashboard.helpers import assert_can_modify_dataset
+
+from src.privacy.identifiers import detect_identifier_columns
 
 from . import concepts as concept_dictionary, headers, ols, pipeline, store
 from .pipeline import CUSTOM, Mapping, MappingError, UndecidedIssues, UnitNeeded
@@ -24,6 +27,7 @@ from .units import CONVERTIBLE, split_unit_suffix
 from .values import AMBIGUITY_CHOICES, ISSUE_LABELS
 
 ROLES = ("admin", "curator", "tester")
+MAX_VERIFY = 10                  # ontology checks per save; the rest are stored unverified
 UNAVAILABLE = "Standardisation is not set up on this database yet; ask an admin."
 TRY_AGAIN = "Something went wrong while standardising. Please try again; if it keeps happening, ask an admin."
 
@@ -99,6 +103,11 @@ def _concept_options():
     return sorted((c for c in cs.values() if c.kind != "specimen"), key=lambda c: (order[c.kind], c.display))
 
 
+def _identifier_like(column) -> bool:
+    """Does the column NAME look like an identifier (name, postcode, date of birth...)? Names only, no values."""
+    return bool(detect_identifier_columns([column], []))
+
+
 def _map_rows(header, suggestions, chosen, custom):
     cs = concept_dictionary.concepts()
     rows, first_search_given = [], False
@@ -109,6 +118,7 @@ def _map_rows(header, suggestions, chosen, custom):
         rows.append({
             "column": column, "suggestion": sug, "chosen": key, "custom": custom.get(column, ("", "")),
             "can_search": can_search, "first_search": can_search and not first_search_given,
+            "prefill": not _identifier_like(column),
         })
         first_search_given = first_search_given or can_search
     return rows
@@ -123,7 +133,29 @@ def _unit_for(column, key, previous):
     return split_unit_suffix(headers.header_key(column))[1]
 
 
-def _map(cur, source):
+def _verify_custom_terms():
+    """Check the searched terms of a posted mapping against the ontology, BEFORE any database work, so no
+    transaction waits on the network. At most MAX_VERIFY are checked; the rest count as unchecked (False).
+    Returns ({column: True | False | None}, how many were over the cap)."""
+    verdicts, over = {}, 0
+    for key, value in request.form.items():
+        if not key.startswith("concept__") or value.strip() != CUSTOM:
+            continue
+        column = key[len("concept__"):]
+        code = (request.form.get(f"custom_code__{column}") or "").strip()
+        label = (request.form.get(f"custom_label__{column}") or "").strip()
+        if not (ols.valid_code(code) and ols.valid_label(label)):
+            continue
+        if len(verdicts) >= MAX_VERIFY:
+            verdicts[column] = False
+            over += 1
+        else:
+            verdicts[column] = ols.verify(code, label)
+    return verdicts, over
+
+
+def _map(cur, source, verdicts=None, over=0):
+    verdicts = verdicts or {}
     patient_col, header = store.read_header(cur, source, g.user)
     saved = {m.column: m for m in store.load_mappings(cur, source["id"])}
     suggestions = headers.suggest_columns(header)
@@ -149,7 +181,7 @@ def _map(cur, source):
                 return _page("standardise/map.html", 400, source=source, saved=bool(saved),
                              rows=_map_rows(header, suggestions, chosen, custom), options=_concept_options())
             # a pair the user could have typed or edited is trusted only after an exact OLS4 match
-            verified = ols.verify(code, label)
+            verified = verdicts.get(column)
             mappings.append(Mapping(column, CUSTOM, None, code, label, "ols" if verified else "user", bool(verified)))
         else:
             sug = suggestions.get(column)
@@ -164,8 +196,11 @@ def _map(cur, source):
     store.save_mappings(cur, source["id"], g.user, mappings)
     g.db.commit()
     unverified = sum(m.concept == CUSTOM and not m.verified for m in mappings)
-    if unverified:
-        flash(f"{unverified} searched term(s) could not be checked against the ontology and are marked "
+    if over:
+        flash(f"Only the first {MAX_VERIFY} searched terms were checked against the ontology; "
+              f"{over} more are saved unverified.", "info")
+    if unverified - over > 0:
+        flash(f"{unverified - over} searched term(s) could not be checked against the ontology and are marked "
               "unverified.", "info")
     _emit("standardise.mapping_saved",
           f"You mapped {len(mappings)} of {len(header)} columns to standard terms.",
@@ -177,15 +212,22 @@ def _map(cur, source):
 @routes.route("/<int:dataset_id>/map", methods=["GET", "POST"])
 @login_required(*ROLES)
 def map_columns(dataset_id):
-    return _guard(dataset_id, _map)
+    verdicts, over = _verify_custom_terms() if request.method == "POST" else ({}, 0)
+    return _guard(dataset_id, lambda cur, source: _map(cur, source, verdicts, over))
 
 
-@routes.get("/search")
+def _user_key():
+    return "std-search:" + str(session.get("user") or request.remote_addr)
+
+
+@routes.post("/search")
 @login_required(*ROLES)
+@limiter.limit("30 per minute", key_func=_user_key)
 def search():
-    """Search the ontology service for what the user typed. Online only; offline answers ``online: false``."""
+    """Search the ontology service for what the user typed. Online only; offline answers ``online: false``.
+    A POST with the CSRF token, so the typed words are not written to access logs."""
     try:
-        return jsonify({"online": True, "hits": ols.search(request.args.get("q", ""))})
+        return jsonify({"online": True, "hits": ols.search(request.form.get("q", ""))})
     except ols.OlsOffline:
         return jsonify({"online": False, "hits": [], "notice": "The ontology service could not be reached. "
                         "Only the built-in dictionary is available."})
@@ -263,6 +305,8 @@ def units(dataset_id):
 # ---- 3. value issues, then the new dataset ----------------------------------------------------------
 
 def _issues(cur, source):
+    if request.method == "POST":
+        store.lock_dataset(cur, source["id"])        # before the rows are read
     patient_col, header, patients, data = store.read_dataset(cur, source, g.user)
     mappings, back = _saved_or_redirect(cur, source, header)
     if back:
