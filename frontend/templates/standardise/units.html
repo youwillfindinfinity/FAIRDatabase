@@ -1,0 +1,47 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise · Units{% endblock %}
+{% block content %}
+{% with step="units" %}{% include "standardise/_chrome.html" %}{% endwith %}
+<div class="sd">
+  <h1>Put the concentrations in one unit</h1>
+  <p>Hospitals report the same measurement in different units. Each concentration is converted to one target unit
+     (UCUM code shown). Units given as a nmol/L need the molar mass of the compound; the built-in table has it.</p>
+  <form method="post" action="{{ url_for('standardise_routes.units', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="sd-panel" data-guide="units-table">
+      {% if units %}
+      <table>
+        <thead><tr><th>Column</th><th>Unit in your data</th><th>Target unit</th><th>Values converted</th><th>Min / median / max, before</th><th>after</th></tr></thead>
+        <tbody>
+        {% for u in units %}
+          <tr>
+            <td><code style="color:#111">{{ u.info.column }}</code> &rarr; {{ u.info.new_name }}</td>
+            <td>
+              {% if u.from_unit_column %}
+                Read from the unit column, per row:
+                {% for unit, n in u.info.source_units.items() %}{{ unit }} ({{ n }}){% if not loop.last %}, {% endif %}{% endfor %}
+              {% else %}
+                <select name="unit__{{ u.info.column }}" aria-label="Unit of {{ u.info.column }}" required>
+                  <option value=""{% if not u.chosen %} selected{% endif %}>Choose the unit</option>
+                  {% for o in options %}<option value="{{ o }}"{% if u.chosen == o %} selected{% endif %}>{{ o }}</option>{% endfor %}
+                </select>
+              {% endif %}
+            </td>
+            <td>{{ u.info.target_unit }}</td>
+            <td>{{ u.info.converted }} of {{ u.info.source_units.values()|sum }}</td>
+            <td>{% if u.info.before %}{{ "%.3g"|format(u.info.before[0]) }} / {{ "%.3g"|format(u.info.before[1]) }} / {{ "%.3g"|format(u.info.before[2]) }}{% else %}-{% endif %}</td>
+            <td>{% if u.info.after %}{{ "%.3g"|format(u.info.after[0]) }} / {{ "%.3g"|format(u.info.after[1]) }} / {{ "%.3g"|format(u.info.after[2]) }}{% else %}-{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="mt-2 mb-0">1 &micro;g/L is the same as 1 ng/mL, so only the label changes. Between nmol/L and ng/mL the numbers change by the molar mass.</p>
+      {% else %}
+      <p class="mb-0">No concentration columns were mapped, so there is nothing to convert. You can go on.</p>
+      {% endif %}
+    </div>
+    <button type="submit" class="btn btn-primary-custom" data-guide="save-units">Convert to one unit</button>
+    <a class="ms-3" href="{{ url_for('standardise_routes.issues', dataset_id=source.id) }}" data-guide="next-issues">Skip to the value check →</a>
+    <a class="ms-3" href="{{ url_for('standardise_routes.map_columns', dataset_id=source.id) }}">← Back to the mapping</a>
+  </form>
+</div>
+{% endblock %}

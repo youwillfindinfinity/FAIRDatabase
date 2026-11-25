@@ -50,6 +50,7 @@
     <p class="sd-note">A searched term is checked against the ontology when you confirm; if it does not match exactly (or the service is offline) it is saved and marked unverified.</p>
     {% if loinc_notice %}<p class="sd-note" id="sd-loinc">{{ loinc_notice }}</p>{% endif %}
     <button type="submit" class="btn btn-primary-custom" data-guide="save-mapping">Confirm the mapping</button>
+    {% if saved %}<a class="ms-3" href="{{ url_for('standardise_routes.units', dataset_id=source.id) }}" data-guide="next-units">Go on to the units →</a>{% endif %}
   </form>
 </div>
 <script>

@@ -1,0 +1,61 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise · Result{% endblock %}
+{% block content %}
+{% with step="result" %}{% include "standardise/_chrome.html" %}{% endwith %}
+<div class="sd">
+  <h1>Standardised dataset</h1>
+  <p>This is a new dataset, linked to the original (dataset {{ source_id }}), which was not changed.
+     <a href="{{ url_for('dashboard_routes.table_preview', table_name=source.table_name) }}">Preview the standardised data</a>.</p>
+
+  <div class="sd-panel" data-guide="std-report">
+    <h2 style="font-size:1.1rem">Report</h2>
+    <p>Rows in: <strong>{{ report.rows_in }}</strong>, rows out: <strong>{{ report.rows_out }}</strong>
+       (dropped: {{ report.rows_dropped }}). Values converted to the target unit: <strong>{{ report.converted_values }}</strong>
+       (of which the number changed: {{ report.rescaled_values }}). Values set as missing: {{ report.values_set_missing }}.
+       Sex values written as another code: {{ report.sex_recoded }}. Dates rewritten as ISO 8601: {{ report.dates_reformatted }}.</p>
+    <table>
+      <thead><tr><th>Column</th><th>Became</th><th>Standard term</th><th>Unit</th><th>Converted</th><th>Missing</th></tr></thead>
+      <tbody>
+      {% for c in report.columns %}
+        <tr>
+          <td><code style="color:#111">{{ c.column }}</code></td>
+          <td>{% if c.action == "removed" %}removed (its unit is now in the dictionary){% else %}{{ c.new_name }}{% endif %}</td>
+          <td>{{ c.concept or "none" }}</td>
+          <td>{% if c.target_unit %}{{ c.source_units.keys()|join(", ") or "-" }} &rarr; {{ c.target_unit }}{% else %}-{% endif %}</td>
+          <td>{{ c.converted }}</td>
+          <td>{{ c.missing }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if report.issues %}
+      <h3 style="font-size:1rem" class="mt-3">Problem values and what was decided</h3>
+      <ul>{% for i in report.issues %}<li>{{ i.column }}: {{ labels[i.kind] }}, {{ i.count }} values: {{ {"missing": "set as missing", "drop": "rows dropped", "keep": "kept"}[i.action] }}</li>{% endfor %}</ul>
+    {% endif %}
+    <h3 style="font-size:1rem" class="mt-3">Assumptions</h3>
+    <ul>{% for a in report.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
+  </div>
+
+  <div class="sd-panel" data-guide="std-dictionary">
+    <h2 style="font-size:1.1rem">Data dictionary</h2>
+    <table>
+      <thead><tr><th>Column</th><th>Concept</th><th>Identifier</th><th>Unit (UCUM)</th><th>Type</th><th>Role</th></tr></thead>
+      <tbody>
+      {% for d in dictionary %}
+        <tr>
+          <td><code style="color:#111">{{ d.column }}</code></td>
+          <td>{{ d.label or "none" }}{% if d.specimen %} (in {{ d.specimen.label }}, {{ d.specimen.code }}){% endif %}</td>
+          <td>{{ d.code or "none" }}{% if d.verified is sameas false %} <strong>(unverified)</strong>{% endif %}</td>
+          <td>{{ d.unit_ucum or "-" }}</td>
+          <td>{{ d.type }}{% if d.code_set %} ({{ d.code_set|join(", ") }}){% endif %}</td>
+          <td>{{ d.role }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="mt-2 mb-0">Columns marked identifier are never used to train models. A concept without an identifier is local to this platform. An identifier marked unverified came from a searched term that did not match the ontology exactly (or was saved offline).</p>
+    {% if loinc_notice %}<p class="mt-2 mb-0" id="sd-loinc">{{ loinc_notice }}</p>{% endif %}
+  </div>
+  <a href="{{ url_for('standardise_routes.index') }}">Back to the list of datasets</a>
+</div>
+{% endblock %}

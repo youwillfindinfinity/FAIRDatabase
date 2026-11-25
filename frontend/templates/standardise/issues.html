@@ -1,0 +1,40 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Standardise · Check values{% endblock %}
+{% block content %}
+{% with step="issues" %}{% include "standardise/_chrome.html" %}{% endwith %}
+<div class="sd">
+  <h1>Check the values</h1>
+  <p>The platform checked {{ n_rows }} rows against the plausible range of each standard term, and read codes and
+     dates into one form (dates as ISO 8601, year-month-day). Decide what to do with each kind of problem.</p>
+  <form method="post" action="{{ url_for('standardise_routes.issues', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="sd-panel" data-guide="issues-table">
+      {% if groups %}
+      <table>
+        <thead><tr><th>Column</th><th>Problem</th><th>How many</th><th>Examples</th><th>What should happen?</th></tr></thead>
+        <tbody>
+        {% for g in groups %}
+          <tr>
+            <td><code style="color:#111">{{ g.column }}</code></td>
+            <td>{{ labels[g.kind] }}</td>
+            <td>{{ g.count }}</td>
+            <td>{{ g.examples|join(", ") }}</td>
+            <td>
+              {% for value, text in [("missing", "Set the value as missing"), ("drop", "Drop the row"), ("keep", "Keep it")] %}
+                <label style="display:block;color:#111"><input type="radio" name="d:{{ g.key }}" value="{{ value }}"
+                  {% if decisions and decisions.get(g.key) == value %}checked{% endif %} required> {{ text }}</label>
+              {% endfor %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="mt-2 mb-0">"Set as missing" empties the cell, "Drop the row" removes the whole row, "Keep it" leaves the value as it is.</p>
+      {% else %}
+      <p class="mb-0">No problem values were found.</p>
+      {% endif %}
+    </div>
+    <button type="submit" class="btn btn-primary-custom" data-guide="save-issues">Create the standardised dataset</button>
+    <a class="ms-3" href="{{ url_for('standardise_routes.units', dataset_id=source.id) }}">← Back to the units</a>
+  </form>
+</div>
+{% endblock %}

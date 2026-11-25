@@ -84,7 +84,7 @@ def test_the_index_lists_datasets(ctx, monkeypatch):
         {"id": 7, "main_table": "pfas_a", "description": "Demo", "version_id": 99, "versions": 1, "is_version": False},
         {"id": 99, "main_table": "pfas_a_std", "description": "", "version_id": None, "versions": 0, "is_version": True}])
     html = ctx.get("/standardise/").get_data(as_text=True)
-    assert "pfas_a" in html and "/standardise/7/map" in html
+    assert "pfas_a" in html and "/standardise/7/map" in html and "/standardise/result/99" in html
     assert 'data-guide="standardise-dataset"' in html
 
 
@@ -97,11 +97,12 @@ def test_the_map_page_shows_every_column_with_its_suggestion_in_black_on_white(c
     assert 'value="pfoa" selected' in html and "PFOA concentration (CHEBI:" in html
     assert 'data-guide="map-table"' in html and 'data-guide="save-mapping"' in html and 'name="csrf_token"' in html
     assert "color:#111" in html and "background:#fff" in html
+    assert 'data-guide="next-units"' in html           # a mapping is already saved in this fixture
 
 
 def test_saving_the_mapping_stores_it_and_emits_the_event(ctx, events):
     r = ctx.post("/standardise/7/map", data=form_for_suggestions())
-    assert r.status_code == 302 and r.headers["Location"].endswith("/standardise/")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/standardise/7/units")
     saved = ctx.state["saved"][0]
     assert {m.column: m.concept for m in saved} == {m.column: m.concept for m in SUGGESTED}
     assert next(m for m in saved if m.concept == "pfoa").unit == "nmol/L"        # read from the header

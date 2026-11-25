@@ -17,8 +17,9 @@ from src.auth.decorators import login_required
 from src.dashboard.helpers import assert_can_modify_dataset
 
 from . import concepts as concept_dictionary, headers, ols, pipeline, store
-from .pipeline import CUSTOM, Mapping, MappingError
+from .pipeline import CUSTOM, Mapping, MappingError, UndecidedIssues, UnitNeeded
 from .units import CONVERTIBLE, split_unit_suffix
+from .values import ISSUE_LABELS
 
 ROLES = ("admin", "curator", "tester")
 UNAVAILABLE = "Standardisation is not set up on this database yet; ask an admin."
@@ -56,7 +57,7 @@ def _guard(dataset_id, fn, allow_version=False):
             assert_can_modify_dataset(cur, dataset_id, g.user, g.role)
             if not allow_version and store.version_row(cur, dataset_id):
                 flash("This is already a standardised version. Standardise the original instead.", "info")
-                return redirect(url_for("standardise_routes.index"))
+                return redirect(url_for("standardise_routes.result", version_id=dataset_id))
             return fn(cur, source)
     except HTTPException:
         raise
@@ -168,7 +169,7 @@ def _map(cur, source):
           f"You mapped {len(mappings)} of {len(header)} columns to standard terms.",
           {"dataset_id": source["id"], "mapped_columns": len(mappings),
            "unmapped_columns": len(header) - len(mappings)})
-    return redirect(url_for("standardise_routes.index"))
+    return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
 
 
 @routes.route("/<int:dataset_id>/map", methods=["GET", "POST"])
@@ -188,3 +189,146 @@ def search():
                         "Only the built-in dictionary is available."})
     except ValueError as exc:
         return jsonify({"online": True, "hits": [], "notice": str(exc)}), 400
+
+
+# ---- 2. units --------------------------------------------------------------------------------------
+
+def _saved_or_redirect(cur, source, header):
+    mappings = store.load_mappings(cur, source["id"])
+    if not mappings:
+        flash("Map the columns to standard terms first.", "info")
+        return None, redirect(url_for("standardise_routes.map_columns", dataset_id=source["id"]))
+    try:
+        pipeline.validate_mappings(header, mappings)
+    except MappingError as exc:
+        flash(f"The saved mapping no longer fits this dataset ({exc}). Map the columns again.", "warning")
+        return None, redirect(url_for("standardise_routes.map_columns", dataset_id=source["id"]))
+    return mappings, None
+
+
+def _unit_rows(analysis, mappings):
+    by_col = {m.column: m for m in mappings}
+    rows = []
+    for info in analysis.columns:
+        if info.target_unit not in CONVERTIBLE or info.action == "removed":
+            continue
+        rows.append({"info": info, "mapping": by_col[info.column], "chosen": by_col[info.column].unit or "",
+                     "from_unit_column": not info.unit_missing and by_col[info.column].unit is None})
+    return rows
+
+
+def _units(cur, source):
+    patient_col, header, patients, data = store.read_dataset(cur, source, g.user)
+    mappings, back = _saved_or_redirect(cur, source, header)
+    if back:
+        return back
+    if request.method == "POST":
+        has_unit_column = any(m.concept != CUSTOM and concept_dictionary.get(m.concept).kind == "unit"
+                              for m in mappings)
+        units = {}
+        for m in mappings:
+            c = concept_dictionary.get(m.concept) if m.concept != CUSTOM else None
+            if c is None or c.unit not in CONVERTIBLE or has_unit_column:
+                continue
+            chosen = (request.form.get(f"unit__{m.column}") or "").strip()
+            if chosen not in CONVERTIBLE:
+                flash("Choose a unit for every concentration column.", "warning")
+                analysis = pipeline.analyse(header, data, mappings)
+                return _page("standardise/units.html", 400, source=source, units=_unit_rows(analysis, mappings),
+                             options=CONVERTIBLE)
+            units[m.column] = chosen
+        store.save_units(cur, source["id"], g.user, units)
+        g.db.commit()
+        mappings = [dataclasses.replace(m, unit=units.get(m.column, m.unit)) for m in mappings]
+        analysis = pipeline.analyse(header, data, mappings)
+        converted = sum(i.converted for i in analysis.columns)
+        n_columns = len(_unit_rows(analysis, mappings))
+        _emit("standardise.units_harmonised",
+              f"You set the units of {n_columns} concentration columns; {converted} values will be converted "
+              "to one unit.",
+              {"dataset_id": source["id"], "converted_values": converted, "concepts": n_columns})
+        return redirect(url_for("standardise_routes.issues", dataset_id=source["id"]))
+    analysis = pipeline.analyse(header, data, mappings)
+    return _page("standardise/units.html", source=source, units=_unit_rows(analysis, mappings), options=CONVERTIBLE)
+
+
+@routes.route("/<int:dataset_id>/units", methods=["GET", "POST"])
+@login_required(*ROLES)
+def units(dataset_id):
+    return _guard(dataset_id, _units)
+
+
+# ---- 3. value issues, then the new dataset ----------------------------------------------------------
+
+def _issues(cur, source):
+    patient_col, header, patients, data = store.read_dataset(cur, source, g.user)
+    mappings, back = _saved_or_redirect(cur, source, header)
+    if back:
+        return back
+    analysis = pipeline.analyse(header, data, mappings)
+    missing = [i.column for i in analysis.columns if i.unit_missing]
+    if missing:
+        flash("Choose a unit for every concentration column first.", "info")
+        return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
+    groups = list(analysis.groups.values())
+    if request.method == "GET":
+        return _page("standardise/issues.html", source=source, groups=groups, labels=ISSUE_LABELS,
+                     n_rows=analysis.n_rows)
+    decisions = {gr.key: (request.form.get(f"d:{gr.key}") or "").strip() for gr in groups}
+    try:
+        outcome = pipeline.apply(analysis, mappings, decisions, patient_column=patient_col)
+    except UndecidedIssues:
+        flash("Decide what to do with every problem first.", "warning")
+        return _page("standardise/issues.html", 400, source=source, groups=groups, labels=ISSUE_LABELS,
+                     n_rows=analysis.n_rows, decisions=decisions)
+    except UnitNeeded:
+        flash("Choose a unit for every concentration column first.", "info")
+        return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
+    if not outcome.rows:
+        flash("Every row would be dropped, so there would be nothing left. Keep or blank some values instead.",
+              "warning")
+        return _page("standardise/issues.html", 400, source=source, groups=groups, labels=ISSUE_LABELS,
+                     n_rows=analysis.n_rows, decisions=decisions)
+    try:
+        made = store.create_version(cur, owner_id=g.user, source=source, patient_col=patient_col,
+                                    patients=patients, outcome=outcome)
+    except ValueError:              # the loader refused the table; the detail goes to the log
+        _rollback()
+        _log.exception("the standardised dataset was refused")
+        flash("The standardised dataset could not be created from this data. Please check the mapping.", "warning")
+        return redirect(url_for("standardise_routes.issues", dataset_id=source["id"]))
+    g.db.commit()
+    if groups:
+        _emit("standardise.value_issues_resolved",
+              f"You decided what to do with {len(groups)} kinds of problem values ({outcome.resolved} values).",
+              {"dataset_id": source["id"], "issues": len(groups), "resolved": outcome.resolved})
+    _emit("standardise.dataset_created",
+          f"Created a standardised copy: {len(outcome.rows)} rows and {len(outcome.header)} columns. "
+          "The original is unchanged.",
+          {"dataset_id": made.dataset_id, "source_dataset_id": source["id"], "rows": len(outcome.rows),
+           "columns": len(outcome.header),
+           "concepts": sorted(d["concept"] for d in outcome.dictionary if d["concept"] and d["concept"] != CUSTOM)})
+    return redirect(url_for("standardise_routes.result", version_id=made.dataset_id))
+
+
+@routes.route("/<int:dataset_id>/issues", methods=["GET", "POST"])
+@login_required(*ROLES)
+def issues(dataset_id):
+    return _guard(dataset_id, _issues)
+
+
+# ---- 4. the result ---------------------------------------------------------------------------------
+
+def _result(cur, source):
+    found = store.load_report(cur, source["id"], g.user)
+    if found is None:
+        abort(404)
+    source_id, report, dictionary = found
+    return _page("standardise/result.html", source=source, source_id=source_id, report=report,
+                 dictionary=dictionary, labels=ISSUE_LABELS)
+
+
+@routes.get("/result/<int:version_id>")
+@login_required(*ROLES)
+def result(version_id):
+    return _guard(version_id, _result, allow_version=True)

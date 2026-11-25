@@ -16,9 +16,10 @@
           <td>{{ d.description }}</td>
           <td>
             {% if d.is_version %}
-              Standardised version
+              <a href="{{ url_for('standardise_routes.result', version_id=d.id) }}">Standardised version: report</a>
             {% else %}
               <a href="{{ url_for('standardise_routes.map_columns', dataset_id=d.id) }}" data-guide="standardise-dataset">Standardise</a>
+              {% if d.version_id %} · <a href="{{ url_for('standardise_routes.result', version_id=d.version_id) }}">Latest standardised copy</a>{% endif %}
             {% endif %}
           </td>
         </tr>
