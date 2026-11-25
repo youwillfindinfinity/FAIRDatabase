@@ -94,6 +94,15 @@
                </a>
             </li>
             {% endif %}
+            {% if current_role in ('admin', 'curator', 'tester') %}
+            <li class="nav-item">
+               <a class="nav-link{% if current_path and current_path.startswith('/standardise') %} active{% endif %}" href="/standardise/"
+                  data-bs-toggle="tooltip" data-bs-placement="right" data-bs-title="Standardise">
+               <i class="fa-solid fa-scale-balanced"></i>
+               <span class="sidebar-text">Standardise</span>
+               </a>
+            </li>
+            {% endif %}
             {% if is_admin %}
             <li class="nav-item">
                <a class="nav-link{% if current_path and current_path.startswith('/admin') %} active{% endif %}" href="/admin/users"
