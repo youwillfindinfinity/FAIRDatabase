@@ -17,7 +17,7 @@ from .datasets import generate
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
-           "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset"]
+           "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -46,9 +46,14 @@ def _marker_exists(cur) -> bool:
     return _exists(cur, _MARKER)
 
 
-def _derived(cur, sql, params) -> list:
+class DerivedLookupFailed(RuntimeError):
+    """The standardised copies exist but could not be looked up; deleting must stop rather than miss them."""
+
+
+def _derived(cur, sql, params, strict=False) -> list:
     """Rows of a query on the standardised copies, in a savepoint of its own: when it fails (the table
-    is missing, a grant is absent) the caller keeps what it already has and only the copies are missed."""
+    is missing, a grant is absent) the caller keeps what it already has and only the copies are missed.
+    ``strict`` (deleting): when the table exists but the query fails, raise DerivedLookupFailed instead."""
     try:
         if not _exists(cur, _VERSIONS):
             return []
@@ -63,6 +68,8 @@ def _derived(cur, sql, params) -> list:
             cur.execute("ROLLBACK TO SAVEPOINT demo_derived")
         except Exception:  # noqa: BLE001
             _log.warning("rollback to savepoint failed", exc_info=True)
+        if strict:
+            raise DerivedLookupFailed("the standardised copies could not be looked up")
         return []
 
 
@@ -183,7 +190,8 @@ def hidden_provider(cur, user_id):
     hidden = {r[0] for r in cur.fetchall()}
     # a standardised copy carries its own demo_hidden flag, so this does not need its source any more
     hidden |= {r[0] for r in _derived(
-        cur, "SELECT m.table_name FROM _fd.dataset_versions v JOIN _fd.metadata_tables m ON m.id = v.dataset_id "
+        cur, "SELECT m.table_name FROM _fd.dataset_versions v JOIN _fd.metadata_tables f ON f.id = v.dataset_id "
+        "JOIN _fd.metadata_tables m ON m.main_table = f.main_table "
         "WHERE v.demo_hidden AND v.owner_id <> %s", (user_id,))}
     return hidden
 
@@ -192,8 +200,9 @@ def demo_main_tables(cur, owner_id) -> list:
     cur.execute(f"SELECT DISTINCT table_name FROM {_MARKER} WHERE owner_id = %s", (owner_id,))
     tables = [r[0] for r in cur.fetchall()]
     tables += [r[0] for r in _derived(
-        cur, "SELECT DISTINCT m.main_table FROM _fd.dataset_versions v "
-        "JOIN _fd.metadata_tables m ON m.id = v.dataset_id WHERE v.demo_hidden AND v.owner_id = %s", (owner_id,))]
+        cur, "SELECT DISTINCT m.main_table FROM _fd.dataset_versions v JOIN _fd.metadata_tables f ON f.id = v.dataset_id "
+        "JOIN _fd.metadata_tables m ON m.main_table = f.main_table "
+        "WHERE v.demo_hidden AND v.owner_id = %s", (owner_id,), strict=True)]
     return list(dict.fromkeys(tables))
 
 

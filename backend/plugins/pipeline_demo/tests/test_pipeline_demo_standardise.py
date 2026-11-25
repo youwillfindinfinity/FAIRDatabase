@@ -153,3 +153,22 @@ def test_a_failing_conversion_lookup_is_none_not_a_500(monkeypatch):
     assert loading.unit_conversion_dataset(db, "u1", [1, 2]) is None and db.rollbacks == 1
     monkeypatch.setattr(loading.ks, "rescaling_datasets", lambda cur, owner, ids: [2])
     assert loading.unit_conversion_dataset(db, "u1", [1, 2]) == 2
+
+
+def test_copies_are_found_through_the_versions_own_main_table():
+    cur = Cur(answers={ORIGINALS: [], COPIES: [("a_std_p1",), ("a_std_p2",)]})
+    loading.hidden_provider(cur, "me")
+    sql = next(s for s in cur.sql if s.startswith(COPIES))
+    assert "m.main_table = f.main_table" in sql and "m.id = v.dataset_id" not in sql
+    cur = Cur(answers={"SELECT DISTINCT table_name": []})
+    loading.demo_main_tables(cur, "u1")
+    assert any("m.main_table = f.main_table" in s for s in cur.sql if "dataset_versions" in s)
+
+
+def test_a_failing_copies_query_stops_the_history_delete_instead_of_leaving_copies_behind():
+    cur = Cur(answers={"SELECT DISTINCT table_name": [("a",)]}, fail_on="v.demo_hidden")
+    with pytest.raises(loading.DerivedLookupFailed):
+        loading.demo_main_tables(cur, "u1")
+    with pytest.raises(loading.DerivedLookupFailed):
+        loading.drop_user_demo_datasets(Cur(answers={"SELECT DISTINCT table_name": [("a",)]}, fail_on="v.demo_hidden"), "u1")
+    assert "ROLLBACK TO SAVEPOINT demo_derived" in cur.sql

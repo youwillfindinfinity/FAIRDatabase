@@ -156,6 +156,23 @@ def test_create_version_writes_a_new_dataset_links_it_and_stores_report_and_dict
     assert not any(s.startswith(("UPDATE", "DELETE")) for s in cur.sql)           # the original is untouched
 
 
+def test_a_copy_fails_closed_when_the_demo_data_check_cannot_be_made(monkeypatch):
+    def broken(cur, tables):
+        raise store.hidden.HiddenLookupError("provider failed")
+
+    seen = {}
+    monkeypatch.setattr(store.loader, "create_owned_dataset",
+                        lambda cur, **kw: CreatedDataset(dataset_id=99, table_name="t_std", chunk_tables=["t_std_p1"]))
+    monkeypatch.setattr(store.hidden, "hidden_from_strangers", broken)
+    outcome = Outcome(header=["pfoa"], rows=[["1"]], kept=[0], report={}, dictionary=[], converted_values=0,
+                      rescaled_values=0, resolved=0)
+    cur = Cur({"SELECT table_name FROM _fd.metadata_tables": [("t_p1",)]})
+    store.create_version(cur, owner_id="u1", source={"id": 7, "main_table": "t", "description": ""},
+                         patient_col="pid", patients=["h"], outcome=outcome)
+    link = next(p for s, p in zip(cur.sql, cur.params) if s.startswith("INSERT INTO _fd.dataset_versions"))
+    assert link[3] is True                      # hidden, the safe default
+
+
 def test_a_copy_of_ordinary_data_is_not_flagged_demo_hidden(monkeypatch):
     _, cur, _ = run_create_version(monkeypatch, demo=False)
     link = next(p for s, p in zip(cur.sql, cur.params) if s.startswith("INSERT INTO _fd.dataset_versions"))

@@ -165,3 +165,14 @@ def test_hidden_from_strangers_is_true_only_for_tables_a_provider_hides():
     hidden.register_hidden_tables(lambda cur, uid: {"demo_p1"})
     assert hidden.hidden_from_strangers(Cur(), ["demo_p1", "other"]) is True
     assert hidden.hidden_from_strangers(Cur(), ["other"]) is False
+
+
+def test_hidden_from_strangers_raises_when_a_provider_fails_but_the_lists_stay_fail_open():
+    def broken(cur, uid):
+        raise RuntimeError("boom")
+
+    hidden.register_hidden_tables(lambda cur, uid: {"demo_t"})
+    hidden.register_hidden_tables(broken)
+    assert hidden.hidden_tables_for(Cur(), "u") == {"demo_t"}            # lists: the failing provider is skipped
+    with pytest.raises(hidden.HiddenLookupError):
+        hidden.hidden_from_strangers(Cur(), ["demo_t"])

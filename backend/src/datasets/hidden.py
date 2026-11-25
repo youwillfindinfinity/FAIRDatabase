@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import logging
 
-__all__ = ["register_hidden_tables", "hidden_tables_for", "filter_hidden", "hidden_from_strangers", "clear"]
+__all__ = ["register_hidden_tables", "hidden_tables_for", "filter_hidden", "hidden_from_strangers", "HiddenLookupError", "clear"]
 
 _log = logging.getLogger(__name__)
 _providers: list = []
+
+
+class HiddenLookupError(RuntimeError):
+    """A provider failed while the answer had to be reliable (see ``hidden_from_strangers``)."""
 
 
 def register_hidden_tables(provider) -> None:
@@ -20,7 +24,8 @@ def register_hidden_tables(provider) -> None:
         _providers.append(provider)
 
 
-def hidden_tables_for(cur, user_id) -> set:
+def hidden_tables_for(cur, user_id, fail_closed=False) -> set:
+    """Tables hidden from ``user_id``. A failing provider is skipped (fail open) unless ``fail_closed``."""
     hidden: set = set()
     for provider in list(_providers):
         try:
@@ -33,6 +38,8 @@ def hidden_tables_for(cur, user_id) -> set:
                 cur.execute("ROLLBACK TO SAVEPOINT hidden_tables")
             except Exception:  # noqa: BLE001
                 _log.warning("rollback to savepoint failed", exc_info=True)
+            if fail_closed:
+                raise HiddenLookupError("a hidden-tables provider failed") from None
     return hidden
 
 
@@ -45,9 +52,11 @@ def filter_hidden(cur, tables, user_id) -> list:
 
 
 def hidden_from_strangers(cur, tables) -> bool:
-    """True when any of ``tables`` would be hidden from a user who owns nothing: that is demo data."""
+    """True when any of ``tables`` would be hidden from a user who owns nothing: that is demo data.
+
+    Raises HiddenLookupError when a provider fails: the caller must then choose the safe default."""
     import uuid
-    return bool(set(tables) & hidden_tables_for(cur, str(uuid.uuid4())))
+    return bool(set(tables) & hidden_tables_for(cur, str(uuid.uuid4()), fail_closed=True))
 
 
 def clear() -> None:

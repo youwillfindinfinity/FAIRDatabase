@@ -7,6 +7,7 @@ The caller owns the transaction. Every function that needs the new tables is onl
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from src.datasets import hidden, loader
@@ -21,6 +22,7 @@ __all__ = ["TABLES", "DatasetProblem", "tables_ready", "own_dataset", "list_data
 TABLES = ("_fd.dataset_versions", "_fd.std_mappings", "_fd.std_reports")
 MAX_ROWS = 100_000
 MAX_CELLS = 2_000_000
+_log = logging.getLogger(__name__)
 _SAFE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
@@ -197,7 +199,11 @@ def create_version(cur, *, owner_id, source, patient_col, patients, outcome):
     rows = [[patients[i], *values] for i, values in zip(outcome.kept, outcome.rows)]
     cur.execute("SELECT table_name FROM _fd.metadata_tables WHERE main_table = %s AND owner_id = %s",
                 (source["main_table"], owner_id))
-    demo_hidden = hidden.hidden_from_strangers(cur, [r[0] for r in cur.fetchall()])
+    try:
+        demo_hidden = hidden.hidden_from_strangers(cur, [r[0] for r in cur.fetchall()])
+    except hidden.HiddenLookupError:
+        _log.exception("could not tell whether the source is demo data; the copy is hidden to be safe")
+        demo_hidden = True
     made = loader.create_owned_dataset(
         cur, owner_id=owner_id, name=f"{source['main_table']}_std", columns=outcome.header, rows=rows,
         patient_col=patient_col,

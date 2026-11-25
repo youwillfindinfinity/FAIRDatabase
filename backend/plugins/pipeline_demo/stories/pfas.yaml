@@ -103,6 +103,7 @@ acts:
           where: {converted_values: {gte: 1}}
         guide:
           - {page: /demo/board, target: "guide:standardise", say: "Open the standardise page for Harbourview Clinic, which reports nmol/L."}
+          - {page: /standardise/, target: "guide:save-mapping", say: "Confirm Harbourview's column terms first."}
           - {page: /standardise/, target: "guide:next-units", say: "Go on to the units step (it unlocks once the mapping is confirmed)."}
           - {page: /standardise/, target: "guide:units-table", action: look, say: "Each concentration shows its unit and the target unit. Check them."}
           - {page: /standardise/, target: "guide:save-units", say: "Convert everything to one unit."}

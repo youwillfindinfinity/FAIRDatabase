@@ -178,6 +178,12 @@ def delete_history():
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
                      after={"owner": str(g.user), "all": True, "datasets": dropped})
         g.db.commit()
+    except loading.DerivedLookupFailed:
+        recorder._safe_rollback(g.db)
+        _log.exception("deleting the demo history stopped: the standardised copies could not be looked up")
+        flash("Your demo history could not be fully deleted; nothing was removed. Try again or ask an admin.",
+              "warning")
+        return redirect(url_for("pipeline_demo_routes.start"))
     except Exception:
         recorder._safe_rollback(g.db)
         raise

@@ -73,3 +73,19 @@ def test_the_audit_row_records_the_real_dataset_count(client, monkeypatch):
     monkeypatch.setattr(demo_routes.audit, "record", lambda *a, **k: seen.append(k["after"]))
     assert c.post("/demo/history/delete").status_code == 302
     assert seen[0]["datasets"] == 0
+
+
+def test_copies_that_cannot_be_looked_up_stop_the_delete_with_a_plain_message(client, monkeypatch):
+    c, db = client
+
+    def cannot(cur, uid):
+        raise loading.DerivedLookupFailed("secret detail")
+
+    monkeypatch.setattr(loading, "drop_user_demo_datasets", cannot)
+    purged = []
+    monkeypatch.setattr(recorder, "purge_owner", lambda cur, uid: purged.append(1))
+    r = c.post("/demo/history/delete")
+    assert r.status_code == 302 and db.commits == 0 and not purged
+    with c.session_transaction() as s:
+        messages = [m for _, m in s.get("_flashes", [])]
+    assert messages == ["Your demo history could not be fully deleted; nothing was removed. Try again or ask an admin."]
