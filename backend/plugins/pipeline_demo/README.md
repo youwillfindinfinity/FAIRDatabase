@@ -78,6 +78,17 @@ Features report what they did with
 The events the stories listen for, and their fields, are listed in `catalogue.py`. Mark every
 technical field that can hold data values in `data_fields`.
 
+## Act 2: standardisation
+
+The pages are core, not part of the plugin: `/standardise/` (`backend/src/standardise/`). The board
+links each loaded dataset to `/standardise/<id>/map` and, once a standardised copy exists, to its
+result page. The three Act 2 missions complete on `standardise.mapping_saved`,
+`standardise.units_harmonised` and `standardise.value_issues_resolved` (fields in `catalogue.py`).
+The standardised copy is a new dataset linked to the original in `_fd.dataset_versions` (core SQL
+`backend/standardise_schema.sql`). `loading.py` treats such a copy as demo data: hidden from other
+users and dropped with the demo data. The board and the pages keep working, with a plain message,
+when those core tables are missing (an older database).
+
 ## RBAC
 
 Every signed-in role, including `tester`, can take the demo. Users only see their own demo sessions
