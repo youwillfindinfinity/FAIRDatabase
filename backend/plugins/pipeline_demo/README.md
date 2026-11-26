@@ -89,6 +89,20 @@ The standardised copy is a new dataset linked to the original in `_fd.dataset_ve
 users and dropped with the demo data. The board and the pages keep working, with a plain message,
 when those core tables are missing (an older database).
 
+## Act 3: FAIR
+
+The pages are core, not part of the plugin: `/fair/` (`backend/src/fair/`). The board links each loaded
+dataset to `/fair/<id>/describe`, points the Show me arrow at the first dataset that has a standardised copy
+(its data dictionary feeds I2, R1.2 and R1.3), and shows the last recorded score. The three Act 3 missions
+complete on `fair.metadata_saved`, `fair.score_computed` and `fair.identifier_minted` (fields in `catalogue.py`).
+The score is a self-assessment: 15 automatic checks, one per FAIR sub-principle, and a local identifier can
+never earn full credit for F1, and A1 earns full credit only when `FAIRDB_PUBLIC_URL` is set to a non-local
+address. `fair-80` needs the identifier, so it is reached together with `licence-id`; free-text answers must be
+real sentences (distinct-word minimums) to count.
+FAIR rows live in `_fd.fair_metadata`, `_fd.fair_identifiers` and `_fd.fair_scores` (core SQL
+`backend/fair_schema.sql`) and go with their dataset. "Delete my demo history" reads the demo dataset ids first
+and stops, rolling back, if FAIR rows of those datasets are still there afterwards.
+
 ## RBAC
 
 Every signed-in role, including `tester`, can take the demo. Users only see their own demo sessions

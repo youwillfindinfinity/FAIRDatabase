@@ -140,9 +140,14 @@ acts:
         hints:
           - 'Title, subjects and a real description do most of the work.'
           - 'Think of the words Dr. Okafor would type into the search box.'
+          - 'Add at least three subjects: the search matches titles, subjects and standard terms.'
         complete_when:
           event: fair.metadata_saved
           where: {filled_fields: {gte: 3}}
+        guide:
+          - {page: /demo/board, target: "guide:fair", say: "Open the FAIR page for the dataset you standardised."}
+          - {page: /fair/, target: "guide:fair-describe-form", action: look, say: "Fill in the title, creators, publisher, year, subjects and a real description."}
+          - {page: /fair/, target: "guide:fair-save-metadata", say: "Save the description."}
       - slug: fair-80
         title: Reach a FAIR score of 80
         kind: main
@@ -153,10 +158,20 @@ acts:
           the score to 80.
         hints:
           - The standard terms you mapped in Act 2 already count for I2.
-          - A licence and provenance are two quick wins.
+          - A licence or access choice, a provenance statement, a language and a community standard (UCUM, ChEBI, LOINC) are quick wins.
+          - 'The local identifier is needed for several checks; without it the score stays below 80. Describing the data is not enough: say where it came from, in real sentences.'
         complete_when:
           event: fair.score_computed
           where: {score: {gte: 80}}
+        guide:
+          - {page: /demo/board, target: "guide:fair", say: "Open the FAIR page for the dataset you standardised."}
+          - {page: /fair/, target: "guide:fair-language", action: type, value: en, say: "Add the language of the description (a code such as en)."}
+          - {page: /fair/, target: "guide:fair-provenance", action: type, say: "Say where the data came from and how it was made, in a few sentences."}
+          - {page: /fair/, target: "guide:fair-community-standard", action: type, value: "UCUM, ChEBI and LOINC", say: "Name the community standards the data follows."}
+          - {page: /fair/, target: "guide:fair-licence", action: look, say: "Choose open access with a licence, or access on request with conditions and a contact."}
+          - {page: /fair/, target: "guide:fair-save-metadata", say: "Save the description. The score page opens next."}
+          - {page: /fair/, target: "guide:fair-mint", say: "Get the local identifier: several checks need it."}
+          - {page: /fair/, target: "guide:fair-run-check", say: "Record the score. It is a self-assessment, not a certification."}
       - slug: licence-id
         title: Pick a licence and get an identifier
         kind: side
@@ -169,6 +184,11 @@ acts:
           - 'Choosing "access on request, under conditions" is a valid FAIR choice.'
           - 'The identifier is local to this platform; a public DOI would need a DataCite account.'
         complete_when: {event: fair.identifier_minted}
+        guide:
+          - {page: /demo/board, target: "guide:fair", say: "Open the FAIR page for the dataset you standardised."}
+          - {page: /fair/, target: "guide:fair-licence", action: look, say: "Choose open access with a licence, or access on request with conditions and a contact."}
+          - {page: /fair/, target: "guide:fair-save-metadata", say: "Save the description."}
+          - {page: /fair/, target: "guide:fair-mint", say: "Get a local identifier. It is not a DOI."}
 
   - slug: gdpr
     title: Could anyone be recognised?
