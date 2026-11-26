@@ -152,6 +152,7 @@ def _apply_schema(app, order=None):
         "rbac_schema.sql",
         "guest_schema.sql",
         "standardise_schema.sql",
+        "fair_schema.sql",
         "demo_schema.sql",
     ]
     try:
