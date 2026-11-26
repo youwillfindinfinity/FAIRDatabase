@@ -28,6 +28,7 @@ __all__ = [
     "purge_guest",
     "purge_expired_guests",
     "register_purge_hook",
+    "register_post_purge_hook",
     "is_guest_account",
     "is_tester",
     "safe_next",
@@ -37,12 +38,20 @@ GUEST_EMAIL_DOMAIN = "guest.invalid"
 
 _log = logging.getLogger(__name__)
 _purge_hooks: list = []
+_post_purge_hooks: list = []
 
 
 def register_purge_hook(fn) -> None:
     """``fn(cur, user_id)`` deletes what ``user_id`` created; runs in the purge transaction."""
     if fn not in _purge_hooks:
         _purge_hooks.append(fn)
+
+
+def register_post_purge_hook(fn) -> None:
+    """``fn(cur, user_id)`` runs in the purge transaction after the guest's datasets were dropped: a place to check
+    that nothing is left behind and to raise (which rolls the whole purge back) when something is."""
+    if fn not in _post_purge_hooks:
+        _post_purge_hooks.append(fn)
 
 
 def is_tester() -> bool:
@@ -158,6 +167,8 @@ def purge_guest(auth_admin, db, user_id) -> None:
             for hook in list(_purge_hooks):
                 hook(cur, user_id)
             drop_owned_datasets(cur, user_id)
+            for hook in list(_post_purge_hooks):
+                hook(cur, user_id)
             cur.execute("DELETE FROM _fd.user_roles WHERE user_id = %s", (user_id,))
             cur.execute("DELETE FROM _fd.guest_accounts WHERE user_id = %s", (user_id,))
         _delete_account(auth_admin, user_id)

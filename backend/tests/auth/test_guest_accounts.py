@@ -60,11 +60,14 @@ class FakeAdmin:
 
 @pytest.fixture(autouse=True)
 def _no_hooks():
-    saved = list(guest._purge_hooks)
+    saved, saved_post = list(guest._purge_hooks), list(guest._post_purge_hooks)
     guest._purge_hooks.clear()
+    guest._post_purge_hooks.clear()
     yield
     guest._purge_hooks.clear()
     guest._purge_hooks.extend(saved)
+    guest._post_purge_hooks.clear()
+    guest._post_purge_hooks.extend(saved_post)
 
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
