@@ -12,7 +12,8 @@ uses (a licence, a DataCite element, a schema.org property, one of the 15 FAIR s
   datacite.tsv           DataCite Metadata Schema 4.x XSD (https://schema.datacite.org/meta/kernel-4.7/)
   schemaorg.tsv          schema.org vocabulary (https://schema.org/version/latest/schemaorg-current-https.jsonld)
 
-Every download has a timeout and a size cap, and is parsed defensively.
+Every download has a timeout (default 30 seconds) and a size cap, and is parsed defensively. Europe PMC can be
+slow and may need about 120 seconds: pass ``--timeout 120`` or set ``FAIR_BUILDER_TIMEOUT=120``.
 """
 import datetime
 import html
@@ -180,7 +181,26 @@ def schemaorg():
                              "Terms of the vocabulary: see https://schema.org/docs/terms.html (not checked by this script)."], rows)
 
 
+def timeout_from(argv, environ):
+    """The download timeout in seconds: ``--timeout N``, else FAIR_BUILDER_TIMEOUT, else 30."""
+    raw = environ.get("FAIR_BUILDER_TIMEOUT")
+    if "--timeout" in argv:
+        i = argv.index("--timeout")
+        raw = argv[i + 1] if i + 1 < len(argv) else ""
+    if raw is None:
+        return 30
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 600:
+        raise SystemExit("the timeout must be a whole number of seconds from 1 to 600")
+    return value
+
+
 def main():
+    global TIMEOUT
+    TIMEOUT = timeout_from(sys.argv[1:], __import__("os").environ)
     results = [spdx(), principles(), datacite(), schemaorg()]       # all four succeed or nothing is written
     DATA.mkdir(parents=True, exist_ok=True)
     for name, header, rows in results:

@@ -142,3 +142,14 @@ def test_a_schemaorg_property_that_the_type_does_not_allow_stops_the_builder(mon
     monkeypatch.setattr(b, "fetch", lambda url: b"[1, 2")
     with pytest.raises(SystemExit, match="unexpected shape"):
         b.schemaorg()
+
+
+def test_the_download_timeout_defaults_to_30_and_can_be_set_by_option_or_environment(monkeypatch):
+    b = load_builder()
+    assert b.timeout_from([], {}) == 30
+    assert b.timeout_from(["--timeout", "120"], {}) == 120
+    assert b.timeout_from([], {"FAIR_BUILDER_TIMEOUT": "90"}) == 90
+    assert b.timeout_from(["--timeout", "5"], {"FAIR_BUILDER_TIMEOUT": "90"}) == 5
+    for bad in (["--timeout", "x"], ["--timeout", "0"], ["--timeout"]):
+        with pytest.raises(SystemExit):
+            b.timeout_from(bad, {})
