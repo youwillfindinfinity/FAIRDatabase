@@ -310,6 +310,8 @@ def identifiers_already_reviewed(cur, session_id, dataset_id) -> bool:
 
 def demo_dataset_ids(cur, owner_id) -> list:
     """Catalogue ids of the user's demo datasets, copies included: read before deleting, to check the deletion after."""
+    if not _marker_exists(cur):
+        return []
     tables = demo_main_tables(cur, owner_id)
     if not tables:
         return []
@@ -318,8 +320,18 @@ def demo_dataset_ids(cur, owner_id) -> list:
 
 
 def assert_fair_erased(cur, dataset_ids) -> None:
-    """Raise ``kernel.fair.EraseIncomplete`` when FAIR rows of the deleted datasets are still there."""
-    kf.assert_erased(cur, dataset_ids)
+    """Raise ``kernel.fair.EraseIncomplete`` when FAIR rows of the deleted datasets are still there.
+
+    A dataset whose catalogue row is still there was skipped by the drop on purpose (a table shared with another
+    owner): its FAIR rows stay with it, so it is not checked. Only the table name is logged."""
+    ids = [int(i) for i in dataset_ids]
+    if ids:
+        cur.execute("SELECT id, main_table FROM _fd.metadata_tables WHERE id = ANY(%s)", (ids,))
+        skipped = {r[0]: r[1] for r in cur.fetchall()}
+        for name in dict.fromkeys(skipped.values()):
+            _log.warning("FAIR rows of table %s were not checked: the drop skipped it", name)
+        ids = [i for i in ids if i not in skipped]
+    kf.assert_erased(cur, ids)
 
 
 def fair_scores(db, owner_id, dataset_ids) -> dict:
@@ -329,7 +341,8 @@ def fair_scores(db, owner_id, dataset_ids) -> dict:
             if not _exists(cur, "_fd.fair_scores"):
                 return {}
             return kf.latest_scores(cur, owner_id, list(dataset_ids))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         recorder._safe_rollback(db)
-        _log.exception("could not read the FAIR scores for the board")
+        _log.error("could not read the FAIR scores for the board: %s (pgcode %s)", type(exc).__name__,
+                   getattr(exc, "pgcode", None))
         return {}

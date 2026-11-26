@@ -57,7 +57,7 @@ def test_the_ids_to_check_include_the_standardised_copies():
 def test_the_fair_leftover_check_goes_through_the_kernel_facade(monkeypatch):
     seen = []
     monkeypatch.setattr(loading.kf, "assert_erased", lambda cur, ids: seen.append(list(ids)))
-    loading.assert_fair_erased(object(), (1, 2))
+    loading.assert_fair_erased(Cur(), (1, 2))
     assert seen == [[1, 2]]
 
 
@@ -116,3 +116,32 @@ def test_the_board_shows_the_recorded_score_as_a_self_assessment(client, monkeyp
     monkeypatch.setattr(loading, "standardised_versions", lambda db, sid: {7: 99})
     html = client.get("/demo/board").get_data(as_text=True)
     assert "(87 of 100, self-assessment)" in html and html.count("self-assessment") == 1
+
+
+def test_without_the_marker_table_there_are_no_demo_dataset_ids():
+    cur = Cur(tables=False, answers={"SELECT DISTINCT table_name": [("a",)], "SELECT id FROM _fd.metadata_tables": [(5,)]})
+    assert loading.demo_dataset_ids(cur, "u1") == []
+    assert not any(q.startswith("SELECT id FROM _fd.metadata_tables") for q in cur.sql)
+
+
+def test_datasets_the_drop_skipped_keep_their_fair_rows_and_are_not_checked(monkeypatch, caplog):
+    seen = []
+    monkeypatch.setattr(loading.kf, "assert_erased", lambda cur, ids: seen.append(list(ids)))
+    cur = Cur({"SELECT id, main_table FROM _fd.metadata_tables": [(2, "shared_tbl")]})   # id 2 still has its catalogue row
+    with caplog.at_level("WARNING"):
+        loading.assert_fair_erased(cur, [1, 2, 3])
+    assert seen == [[1, 3]]
+    assert any("shared_tbl" in r.getMessage() for r in caplog.records)
+    assert not any("u1" in r.getMessage() for r in caplog.records)
+
+
+def test_a_failing_score_lookup_logs_the_class_and_code_never_the_message_or_a_traceback(monkeypatch, caplog):
+    class Boom(Exception):
+        pgcode = "42501"
+    def bad(cur, owner, ids):
+        raise Boom("row (typed-secret) failed")
+    monkeypatch.setattr(loading.kf, "latest_scores", bad)
+    with caplog.at_level("ERROR"):
+        assert loading.fair_scores(DB(Cur()), "u1", [1]) == {}
+    text = caplog.text
+    assert "Boom" in text and "42501" in text and "typed-secret" not in text and "Traceback" not in text
