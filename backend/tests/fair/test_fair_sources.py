@@ -1,0 +1,144 @@
+"""The vendored reference files and the builder that writes them (no network: the downloads are replaced)."""
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from src.fair import sources
+from src.fair.wanted import DATACITE_NEEDED, FAIR_IDS, JSONLD_USED, LICENCES
+
+BUILDER = Path(__file__).resolve().parents[2] / "src" / "fair" / "tools" / "build_sources.py"
+
+
+def load_builder():
+    spec = importlib.util.spec_from_file_location("fair_build_sources", BUILDER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_fifteen_sub_principles_are_there_in_order_with_their_texts():
+    texts = sources.principle_texts()
+    assert tuple(texts) == FAIR_IDS and len(texts) == 15
+    assert all(len(t) > 20 for t in texts.values())
+    assert "persistent identifier" in texts["F1"] and "usage license" in texts["R1.1"]
+
+
+def test_every_licence_has_an_spdx_identifier_a_name_and_an_spdx_page():
+    found = sources.licences()
+    assert tuple(l.id for l in found) == LICENCES
+    for l in found:
+        assert re.fullmatch(r"[A-Za-z0-9.+-]+", l.id) and l.name and l.url == f"https://spdx.org/licenses/{l.id}.html"
+    assert sources.licence("CC-BY-4.0") is not None and sources.licence("MIT-ish") is None
+
+
+def test_the_datacite_file_has_the_mandatory_set_the_namespace_and_a_version():
+    assert set(sources.datacite_values("mandatory")) == {"identifier", "creators", "titles", "publisher",
+                                                         "publicationYear", "resourceType"}
+    assert sources.datacite_values("namespace") == ("http://datacite.org/schema/kernel-4",)
+    assert float(sources.datacite_values("version")[0]) >= 4.7
+    for kind, value in DATACITE_NEEDED:
+        assert (kind, value) in set(sources.datacite_rows()), (kind, value)
+
+
+def test_every_schemaorg_property_the_code_writes_was_verified_against_the_vocabulary():
+    pairs = sources.schemaorg_pairs()
+    for type_name, props in JSONLD_USED.items():
+        for prop in props:
+            assert (type_name, prop) in pairs
+
+
+def test_the_data_files_name_their_source_and_the_date():
+    for name in ("licences.tsv", "fair_principles.tsv", "datacite.tsv", "schemaorg.tsv"):
+        head = (sources.DATA_DIR / name).read_text(encoding="utf-8").splitlines()[:3]
+        assert any(l.startswith("# Source: https://") and "fetched 20" in l for l in head), name
+
+
+def test_a_missing_file_says_which_command_to_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(sources, "DATA_DIR", tmp_path)
+    with pytest.raises(sources.SourceError, match="build_sources"):
+        sources._rows("licences.tsv", 3)
+
+
+# ---- the builder: it stops and writes nothing -------------------------------------------------------------
+
+def test_an_unreachable_source_stops_the_builder_and_nothing_is_written(monkeypatch, tmp_path):
+    b = load_builder()
+    monkeypatch.setattr(b, "DATA", tmp_path)
+
+    def down(url):
+        raise b.SourceError(f"cannot read {url}")
+    monkeypatch.setattr(b, "fetch", down)
+    with pytest.raises(SystemExit):
+        b.main()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_fetch_refuses_an_oversized_answer_and_reports_failures_plainly(monkeypatch):
+    b = load_builder()
+
+    class Big:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b"x" * n
+    monkeypatch.setattr(b.urllib.request, "urlopen", lambda req, timeout: Big())
+    with pytest.raises(SystemExit, match="larger than"):
+        b.fetch("https://example.org/x")
+
+    def boom(req, timeout):
+        raise OSError("down")
+    monkeypatch.setattr(b.urllib.request, "urlopen", boom)
+    with pytest.raises(SystemExit, match="cannot read"):
+        b.fetch("https://example.org/x")
+
+
+def test_a_licence_that_spdx_no_longer_lists_stops_the_builder(monkeypatch):
+    b = load_builder()
+    doc = {"licenseListVersion": "9.9", "releaseDate": "2030-01-01", "licenses": [
+        {"licenseId": i, "name": i, "reference": f"https://spdx.org/licenses/{i}.html"} for i in LICENCES[1:]]}
+    monkeypatch.setattr(b, "fetch", lambda url: json.dumps(doc).encode())
+    with pytest.raises(SystemExit, match="no current licence"):
+        b.spdx()
+    doc["licenses"].insert(0, {"licenseId": LICENCES[0], "name": "x", "reference": "https://x", "isDeprecatedLicenseId": True})
+    with pytest.raises(SystemExit, match="no current licence"):
+        b.spdx()
+
+
+def principle_xml(ids, licence=True):
+    ps = "".join(f"<p>{i}. text of {i}</p>" for i in ids)
+    lic = '<ali:license_ref xmlns:ali="x">https://creativecommons.org/licenses/by/4.0/</ali:license_ref>' if licence else ""
+    return (f"<article>{lic}<boxed-text><caption><title>The FAIR Guiding Principles</title></caption>{ps}"
+            "</boxed-text></article>").encode()
+
+
+def test_the_principles_need_all_fifteen_and_the_licence_statement(monkeypatch):
+    b = load_builder()
+    monkeypatch.setattr(b, "fetch", lambda url: principle_xml(FAIR_IDS))
+    name, header, rows = b.principles()
+    assert [r[0] for r in rows] == list(FAIR_IDS) and rows[0][1] == "text of F1"
+    monkeypatch.setattr(b, "fetch", lambda url: principle_xml(FAIR_IDS[:-1]))
+    with pytest.raises(SystemExit, match="15 sub-principles"):
+        b.principles()
+    monkeypatch.setattr(b, "fetch", lambda url: principle_xml(FAIR_IDS, licence=False))
+    with pytest.raises(SystemExit, match="CC BY 4.0"):
+        b.principles()
+    monkeypatch.setattr(b, "fetch", lambda url: b"<not xml")
+    with pytest.raises(SystemExit, match="not XML"):
+        b.principles()
+
+
+def test_a_schemaorg_property_that_the_type_does_not_allow_stops_the_builder(monkeypatch):
+    b = load_builder()
+    graph = [{"@id": "schema:Thing", "@type": "rdfs:Class"},
+             {"@id": "schema:Dataset", "@type": "rdfs:Class", "rdfs:subClassOf": {"@id": "schema:Thing"}},
+             {"@id": "schema:name", "@type": "rdf:Property", "schema:domainIncludes": {"@id": "schema:Thing"}},
+             {"@id": "schema:Person", "@type": "rdfs:Class", "rdfs:subClassOf": {"@id": "schema:Thing"}},
+             {"@id": "schema:Organization", "@type": "rdfs:Class"}, {"@id": "schema:PropertyValue", "@type": "rdfs:Class"}]
+    monkeypatch.setattr(b, "fetch", lambda url: json.dumps({"@graph": graph}).encode())
+    with pytest.raises(SystemExit, match="is not a property of"):
+        b.schemaorg()
+    monkeypatch.setattr(b, "fetch", lambda url: b"[1, 2")
+    with pytest.raises(SystemExit, match="unexpected shape"):
+        b.schemaorg()

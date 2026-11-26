@@ -1,0 +1,24 @@
+# Source: https://schema.org/version/latest/schemaorg-current-https.jsonld, fetched 2026-11-26.
+# Columns: schema.org type, property that the type (or an ancestor) allows, as verified by build_sources.py.
+# Terms of the vocabulary: see https://schema.org/docs/terms.html (not checked by this script).
+Dataset	name
+Dataset	description
+Dataset	identifier
+Dataset	url
+Dataset	keywords
+Dataset	creator
+Dataset	publisher
+Dataset	datePublished
+Dataset	license
+Dataset	isAccessibleForFree
+Dataset	conditionsOfAccess
+Dataset	variableMeasured
+Dataset	funder
+Dataset	inLanguage
+Person	name
+Person	sameAs
+Person	affiliation
+Organization	name
+PropertyValue	name
+PropertyValue	propertyID
+PropertyValue	unitText
