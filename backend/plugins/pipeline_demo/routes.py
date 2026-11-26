@@ -173,14 +173,16 @@ def delete_history():
     """Right to erasure: delete all of the user's demo sessions, their events and progress."""
     try:
         with g.db.cursor() as cur:
+            ids = loading.demo_dataset_ids(cur, g.user)              # read first: the FAIR rows are checked afterwards
             dropped = loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
+            loading.assert_fair_erased(cur, ids)                     # FAIR rows go with their dataset; leftovers stop it
             recorder.purge_owner(cur, g.user)
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
                      after={"owner": str(g.user), "all": True, "datasets": dropped})
         g.db.commit()
-    except loading.DerivedLookupFailed:
+    except (loading.DerivedLookupFailed, loading.kf.EraseIncomplete):
         recorder._safe_rollback(g.db)
-        _log.exception("deleting the demo history stopped: the standardised copies could not be looked up")
+        _log.exception("deleting the demo history stopped: the copies or the FAIR rows could not be fully removed")
         flash("Your demo history could not be fully deleted; nothing was removed. Try again or ask an admin.",
               "warning")
         return redirect(url_for("pipeline_demo_routes.start"))
@@ -372,11 +374,17 @@ def board():
     if datasets and current is not None and current.event == "standardise.units_harmonised":
         guide_dataset_id = loading.unit_conversion_dataset(
             g.db, g.user, [d["dataset_id"] for d in datasets]) or guide_dataset_id
+    versions = loading.standardised_versions(g.db, row["id"])
+    # FAIR scores use the standardisation of Act 2: Show me points at the first dataset that has a standardised copy
+    fair_guide_dataset_id = next((d["dataset_id"] for d in datasets if d["dataset_id"] in versions),
+                                 datasets[0]["dataset_id"] if datasets else None)
     return render_template(
         "pipeline_demo/board.html",
         datasets=datasets,
-        versions=loading.standardised_versions(g.db, row["id"]),
+        versions=versions,
         guide_dataset_id=guide_dataset_id,
+        fair_guide_dataset_id=fair_guide_dataset_id,
+        fair_scores=loading.fair_scores(g.db, g.user, [d["dataset_id"] for d in datasets]),
         has_data=has_data,
         files_error=files_error,
         examples=examples,

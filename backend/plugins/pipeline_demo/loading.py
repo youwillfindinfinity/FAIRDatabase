@@ -10,14 +10,15 @@ import functools
 import logging
 import re
 
-from kernel import datasets as kd, privacy, standardise as ks
+from kernel import datasets as kd, fair as kf, privacy, standardise as ks
 
 from . import recorder
 from .datasets import generate
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
-           "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed"]
+           "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
+           "demo_dataset_ids", "assert_fair_erased", "fair_scores"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -297,3 +298,30 @@ def identifiers_already_reviewed(cur, session_id, dataset_id) -> bool:
         (session_id, "intake.identifiers_reviewed", str(dataset_id)),
     )
     return cur.fetchone() is not None
+
+
+def demo_dataset_ids(cur, owner_id) -> list:
+    """Catalogue ids of the user's demo datasets, copies included: read before deleting, to check the deletion after."""
+    tables = demo_main_tables(cur, owner_id)
+    if not tables:
+        return []
+    cur.execute("SELECT id FROM _fd.metadata_tables WHERE owner_id = %s AND main_table = ANY(%s)", (owner_id, tables))
+    return [r[0] for r in cur.fetchall()]
+
+
+def assert_fair_erased(cur, dataset_ids) -> None:
+    """Raise ``kernel.fair.EraseIncomplete`` when FAIR rows of the deleted datasets are still there."""
+    kf.assert_erased(cur, dataset_ids)
+
+
+def fair_scores(db, owner_id, dataset_ids) -> dict:
+    """The last recorded FAIR score per dataset; empty when FAIR is not set up or the lookup fails (the board must load)."""
+    try:
+        with db.cursor() as cur:
+            if not _exists(cur, "_fd.fair_scores"):
+                return {}
+            return kf.latest_scores(cur, owner_id, list(dataset_ids))
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(db)
+        _log.exception("could not read the FAIR scores for the board")
+        return {}

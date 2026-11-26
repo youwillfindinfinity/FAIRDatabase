@@ -21,6 +21,9 @@
             <a href="{{ url_for('standardise_routes.map_columns', dataset_id=d.dataset_id) }}"{% if d.dataset_id == guide_dataset_id %} data-guide="standardise"{% endif %}>standardise</a>
             {% if (versions or {}).get(d.dataset_id) %} ·
               <a href="{{ url_for('standardise_routes.result', version_id=versions[d.dataset_id]) }}">standardised copy</a>{% endif %}
+            ·
+            <a href="{{ url_for('fair_routes.describe', dataset_id=d.dataset_id) }}"{% if d.dataset_id == fair_guide_dataset_id %} data-guide="fair"{% endif %}>FAIR</a>
+            {% if (fair_scores or {}).get(d.dataset_id) is not none %}({{ fair_scores[d.dataset_id] }} of 100, self-assessment){% endif %}
           </li>
         {% endfor %}
       </ul>
