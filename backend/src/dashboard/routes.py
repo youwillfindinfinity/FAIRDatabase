@@ -31,6 +31,7 @@ from config import Error
 from kernel import trace as kernel_trace
 from src.datasets.hidden import filter_hidden
 from src.datasets.names import names_in_use
+from src.fair import search as fair_search
 from src.exceptions import GenericExceptionHandler
 from src.auth.decorators import login_required
 from io import BytesIO
@@ -418,6 +419,10 @@ def search():
                 search_results = [row[0] for row in cur.fetchall()]
                 search_results = filter_readable_tables(
                     cur, search_results, g.user, g.role
+                )
+                # also datasets whose FAIR title, subjects or standard concepts match (never raises)
+                search_results = fair_search.add_matches(
+                    cur, search_results, search_term, g.user, g.role
                 )
 
             with conn.cursor() as cur:
