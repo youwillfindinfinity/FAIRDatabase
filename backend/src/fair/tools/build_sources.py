@@ -58,6 +58,7 @@ def fetch(url):
 
 
 def write(name, header, rows):
+    header = [*header, "Third-party notice, licence and attribution: see THIRD_PARTY.md in this folder."]
     text = "".join(f"# {h}\n" for h in header) + "".join("\t".join(r) + "\n" for r in rows)
     (DATA / name).write_text(text, encoding="utf-8")
     print(f"wrote {DATA / name} ({len(rows)} rows)")
@@ -91,8 +92,8 @@ def principles():
     if not licence_ok:
         raise SourceError("the article no longer states its CC BY 4.0 licence: nothing written")
     box = next((b for b in root.iter("boxed-text")
-                if "".join(b.find("caption/title").itertext()).strip() == "The FAIR Guiding Principles"
-                if b.find("caption/title") is not None), None)
+                if b.find("caption/title") is not None
+                and "".join(b.find("caption/title").itertext()).strip() == "The FAIR Guiding Principles"), None)
     if box is None:
         raise SourceError("the FAIR Guiding Principles box was not found: nothing written")
     found = {}
@@ -104,7 +105,7 @@ def principles():
         raise SourceError(f"expected the 15 sub-principles {FAIR_IDS}, found {sorted(found)}: nothing written")
     rows = [(fid, found[fid]) for fid in FAIR_IDS]
     return ("fair_principles.tsv", [f"Source: {ARTICLE_URL} (Europe PMC full text of Wilkinson et al. 2016, Scientific Data 3:160018, doi 10.1038/sdata.2016.18, box 'The FAIR Guiding Principles'), fetched {TODAY}.",
-                                    "Licence: CC BY 4.0 (stated in the article's licence element).",
+                                    "Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (stated in the article's licence element); whitespace normalised (adapted).",
                                     "Columns: sub-principle, text exactly as in the box."], rows)
 
 

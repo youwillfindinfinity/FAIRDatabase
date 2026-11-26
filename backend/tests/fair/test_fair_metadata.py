@@ -130,3 +130,9 @@ def test_a_language_with_an_inner_newline_or_non_ascii_letters_is_refused():
     for bad in ("e\nn", "\u00e9n"):
         md, errors = metadata.parse_form(form(language=bad), this_year=2026)
         assert errors and md.language == ""
+
+
+def test_an_invalid_contact_gives_one_sentence_not_two():
+    md, errors = metadata.parse_form(form(access="on_request", access_conditions="Apply to the data office with a short protocol",
+                                          access_contact="not a contact"))
+    assert len([e for e in errors if "contact" in e.lower()]) == 1

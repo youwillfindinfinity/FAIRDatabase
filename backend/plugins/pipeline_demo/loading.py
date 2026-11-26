@@ -181,7 +181,7 @@ def session_datasets(db, session_id) -> list:
                 for r in cur.fetchall()]
 
 
-def hidden_provider(cur, user_id):
+def hidden_provider(cur, user_id, strict=False):
     """Tables of other users' demo datasets: hidden from ``user_id`` in every core list."""
     cur.execute(
         "SELECT m.table_name FROM _fd.metadata_tables m "
@@ -193,8 +193,16 @@ def hidden_provider(cur, user_id):
     hidden |= {r[0] for r in _derived(
         cur, "SELECT m.table_name FROM _fd.dataset_versions v JOIN _fd.metadata_tables f ON f.id = v.dataset_id "
         "JOIN _fd.metadata_tables m ON m.main_table = f.main_table "
-        "WHERE v.demo_hidden AND v.owner_id <> %s", (user_id,))}
+        "WHERE v.demo_hidden AND v.owner_id <> %s", (user_id,), strict=strict)}
     return hidden
+
+
+def _hidden_provider_strict(cur, user_id):
+    """The same, but a failing copies lookup raises DerivedLookupFailed (used where a miss would leak: search)."""
+    return hidden_provider(cur, user_id, strict=True)
+
+
+hidden_provider.fail_closed = _hidden_provider_strict
 
 
 def demo_main_tables(cur, owner_id) -> list:

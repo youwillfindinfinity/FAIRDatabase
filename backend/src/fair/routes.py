@@ -34,7 +34,7 @@ register_post_purge_hook(lambda cur, user_id: store.assert_owner_clear(cur, user
 
 
 def _page(template, status=200, **context):
-    return render_template(template, user_email=session.get("email", ""), principles=sources.principle_texts(),
+    return render_template(template, user_email=session.get("email", ""), current_path=request.path, principles=sources.principle_texts(),
                            **context), status
 
 

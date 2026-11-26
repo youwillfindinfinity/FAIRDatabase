@@ -1,6 +1,7 @@
 # Source: https://schema.datacite.org/meta/kernel-4.7/metadata.xsd and include/*.xsd (DataCite Metadata Schema 4.7), fetched 2026-11-26.
 # Columns: kind (version, namespace, resource_child, mandatory, element, attribute, enum:<type>), value.
 # Written by src/fair/tools/build_sources.py.
+# Third-party notice, licence and attribution: see THIRD_PARTY.md in this folder.
 version	4.7
 namespace	http://datacite.org/schema/kernel-4
 resource_child	identifier

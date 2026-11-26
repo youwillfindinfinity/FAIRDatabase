@@ -51,11 +51,12 @@ def tables_ready(cur) -> bool:
 
 
 def own_dataset(cur, dataset_id, user_id):
-    """The dataset row when ``user_id`` owns it (dataset_id is metadata_tables.id of its first chunk), else None."""
+    """The dataset row when ``user_id`` owns it (any chunk id of the dataset is accepted and becomes the id of its first chunk), else None."""
     cur.execute(
         "SELECT id, table_name, main_table, description, origin FROM _fd.metadata_tables "
-        "WHERE id = %s AND owner_id = %s",
-        (dataset_id, user_id),
+        "WHERE owner_id = %s AND main_table = (SELECT main_table FROM _fd.metadata_tables WHERE id = %s AND owner_id = %s) "
+        "ORDER BY id LIMIT 1",
+        (user_id, dataset_id, user_id),
     )
     row = cur.fetchone()
     if not row:

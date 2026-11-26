@@ -86,7 +86,7 @@ def test_jsonld_uses_only_vocabulary_the_sources_verified():
 
 def test_jsonld_on_request_and_variables_skip_identifier_columns_and_unverified_codes():
     doc = jsonld.build(view(WALK))
-    assert doc["isAccessibleForFree"] is False and "license" not in doc and doc["conditionsOfAccess"]
+    assert "isAccessibleForFree" not in doc and "license" not in doc and doc["conditionsOfAccess"]
     names = {v["name"] for v in doc["variableMeasured"]}
     assert "PFOA" in names and "PERSON_NAME" not in names and "POSTCODE" not in names
     unverified = ({"column": "w", "concept": "custom", "label": "water", "code": "CHEBI:15377", "unit_ucum": None,

@@ -102,6 +102,8 @@ real sentences (distinct-word minimums) to count.
 FAIR rows live in `_fd.fair_metadata`, `_fd.fair_identifiers` and `_fd.fair_scores` (core SQL
 `backend/fair_schema.sql`) and go with their dataset. "Delete my demo history" reads the demo dataset ids first
 and stops, rolling back, if FAIR rows of those datasets are still there afterwards.
+The dataset search also matches FAIR titles, subjects and standard concepts, but only within the datasets the user may
+already read under the existing access rules (owner or grant); other users' demo data stays hidden.
 
 ## RBAC
 

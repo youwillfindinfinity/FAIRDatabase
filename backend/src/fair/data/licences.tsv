@@ -1,6 +1,7 @@
 # Source: https://spdx.org/licenses/licenses.json, SPDX licence list 3.29.0 released 2026-09-16T00:00:00Z, fetched 2026-11-26.
 # Columns: SPDX licence identifier, name, reference page. A subset of the list. Terms of the list data: see https://spdx.org/licenses/ (not checked by this script).
 # Written by src/fair/tools/build_sources.py.
+# Third-party notice, licence and attribution: see THIRD_PARTY.md in this folder.
 CC0-1.0	Creative Commons Zero v1.0 Universal	https://spdx.org/licenses/CC0-1.0.html
 CC-BY-4.0	Creative Commons Attribution 4.0 International	https://spdx.org/licenses/CC-BY-4.0.html
 CC-BY-SA-4.0	Creative Commons Attribution Share Alike 4.0 International	https://spdx.org/licenses/CC-BY-SA-4.0.html

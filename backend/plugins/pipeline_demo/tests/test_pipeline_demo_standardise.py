@@ -172,3 +172,22 @@ def test_a_failing_copies_query_stops_the_history_delete_instead_of_leaving_copi
     with pytest.raises(loading.DerivedLookupFailed):
         loading.drop_user_demo_datasets(Cur(answers={"SELECT DISTINCT table_name": [("a",)]}, fail_on="v.demo_hidden"), "u1")
     assert "ROLLBACK TO SAVEPOINT demo_derived" in cur.sql
+
+
+def test_the_strict_hidden_provider_raises_when_the_copies_lookup_fails_but_a_missing_table_is_no_copies():
+    from src.datasets import hidden
+    failing = Cur(answers={ORIGINALS: [("a_p1",)]}, fail_on="v.demo_hidden")
+    with pytest.raises(loading.DerivedLookupFailed):
+        loading.hidden_provider.fail_closed(failing, "me")
+    assert loading.hidden_provider(Cur(answers={ORIGINALS: [("a_p1",)]}, fail_on="v.demo_hidden"), "me") == {"a_p1"}
+    assert loading.hidden_provider.fail_closed(Cur(versions=False, answers={ORIGINALS: [("a_p1",)]}), "me") == {"a_p1"}
+    # the registry uses it when asked to fail closed, and fails open otherwise
+    hidden.clear()
+    hidden.register_hidden_tables(loading.hidden_provider)
+    try:
+        assert hidden.hidden_tables_for(Cur(answers={ORIGINALS: [("a_p1",)]}, fail_on="v.demo_hidden"), "me") == {"a_p1"}
+        with pytest.raises(hidden.HiddenLookupError):
+            hidden.hidden_tables_for(Cur(answers={ORIGINALS: [("a_p1",)]}, fail_on="v.demo_hidden"), "me", fail_closed=True)
+    finally:
+        hidden.clear()
+        hidden.register_hidden_tables(loading.hidden_provider)

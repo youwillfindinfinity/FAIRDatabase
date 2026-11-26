@@ -52,7 +52,9 @@ def test_own_dataset_filters_by_owner():
     cur = Cur({"SELECT id, table_name, main_table": [(7, "t_p1", "t", None, "o")]})
     assert store.own_dataset(cur, 7, "u1") == {"id": 7, "table_name": "t_p1", "main_table": "t",
                                                "description": "", "origin": "o"}
-    assert "owner_id = %s" in cur.sql[-1] and cur.params[-1] == (7, "u1")
+    assert "owner_id = %s" in cur.sql[-1] and cur.params[-1] == ("u1", 7, "u1")
+    # any chunk id of the dataset gives the first chunk: one dataset, one id
+    assert "ORDER BY id LIMIT 1" in cur.sql[-1] and "main_table = (SELECT main_table" in cur.sql[-1]
     assert store.own_dataset(Cur(), 7, "u1") is None
 
 

@@ -30,7 +30,9 @@ def hidden_tables_for(cur, user_id, fail_closed=False) -> set:
     for provider in list(_providers):
         try:
             cur.execute("SAVEPOINT hidden_tables")
-            hidden |= set(provider(cur, user_id) or ())
+            # a provider may offer a stricter variant (attribute ``fail_closed``) for callers that must not miss anything
+            run = getattr(provider, "fail_closed", provider) if fail_closed else provider
+            hidden |= set(run(cur, user_id) or ())
             cur.execute("RELEASE SAVEPOINT hidden_tables")
         except Exception:  # noqa: BLE001 — fail open, see module docstring
             _log.exception("hidden-tables provider %r failed; ignored", provider)

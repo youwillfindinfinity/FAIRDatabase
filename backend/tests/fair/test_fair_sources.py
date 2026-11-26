@@ -153,3 +153,40 @@ def test_the_download_timeout_defaults_to_30_and_can_be_set_by_option_or_environ
     for bad in (["--timeout", "x"], ["--timeout", "0"], ["--timeout"]):
         with pytest.raises(SystemExit):
             b.timeout_from(bad, {})
+
+
+THIRD_PARTY = sources.DATA_DIR / "THIRD_PARTY.md"
+
+
+def test_the_third_party_notice_names_every_source_with_its_licence():
+    text = THIRD_PARTY.read_text(encoding="utf-8")
+    for needle in ("sdata.2016.18", "Sci Data 3:160018", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/",
+                   "Copyright © 2016, Macmillan Publishers Limited", "whitespace normalised",
+                   "schema.org", "CC BY-SA 3.0", "https://schema.org/docs/terms.html",
+                   "DataCite Metadata Working Group (2026)", "https://doi.org/10.14454/qdd3-ps68", "4.7",
+                   "SPDX License List 3.29.0", "SPDX Workgroup", "not yet confirmed", "reformatted extract"):
+        assert needle in text, needle
+
+
+def test_every_data_file_points_at_the_notice_and_the_principles_name_their_licence():
+    for name in ("licences.tsv", "fair_principles.tsv", "datacite.tsv", "schemaorg.tsv"):
+        head = [l for l in (sources.DATA_DIR / name).read_text(encoding="utf-8").splitlines() if l.startswith("#")]
+        assert any("THIRD_PARTY.md" in l for l in head), name
+    principles = (sources.DATA_DIR / "fair_principles.tsv").read_text(encoding="utf-8")
+    assert "https://creativecommons.org/licenses/by/4.0/" in principles.split("\nF1\t")[0]
+
+
+def test_the_builder_writes_the_pointer_into_every_header(monkeypatch, tmp_path):
+    b = load_builder()
+    monkeypatch.setattr(b, "DATA", tmp_path)
+    b.write("x.tsv", ["Source: s"], [("a", "b")])
+    assert "THIRD_PARTY.md" in (tmp_path / "x.tsv").read_text(encoding="utf-8")
+
+
+def test_a_boxed_text_without_a_caption_does_not_crash_the_builder(monkeypatch):
+    b = load_builder()
+    xml = (b"<article><ali:license_ref xmlns:ali=\"x\">https://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+           b"<boxed-text><p>no caption here</p></boxed-text></article>")
+    monkeypatch.setattr(b, "fetch", lambda url: xml)
+    with pytest.raises(SystemExit, match="was not found"):
+        b.principles()

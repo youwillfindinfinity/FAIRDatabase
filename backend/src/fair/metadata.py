@@ -38,11 +38,11 @@ MIN_WORDS = dict(description=8, provenance=5, access_conditions=5, community_sta
 
 
 def word_count(text) -> int:
-    """Distinct words (case-insensitive, edge punctuation removed) that contain at least one letter."""
+    """Distinct words (case-insensitive, edge punctuation removed) that contain at least two letters."""
     words = set()
     for token in str(text or "").split():
         token = token.strip("\"'()[]{}<>.,;:!?-_/\\").lower()
-        if any(c.isalpha() for c in token):
+        if sum(c.isalpha() for c in token) >= 2:
             words.add(token)
     return len(words)
 
@@ -221,10 +221,12 @@ def parse_form(form, this_year=None):
             access, licence = "", ""
     else:
         licence = ""
-    if access == "on_request" and not (conditions and (EMAIL.fullmatch(contact) or URL.fullmatch(contact))):
+    contact_ok = bool(EMAIL.fullmatch(contact) or URL.fullmatch(contact))
+    if access == "on_request" and not (conditions and contact_ok):
         errors.append("Access on request needs the conditions and a contact (an e-mail address or a web address).")
-    if contact and not (EMAIL.fullmatch(contact) or URL.fullmatch(contact)):
+    elif contact and not contact_ok:
         errors.append("The access contact must be an e-mail address or a web address.")
+    if contact and not contact_ok:
         contact = ""
     if access != "on_request":
         conditions = conditions if access == "" else ""

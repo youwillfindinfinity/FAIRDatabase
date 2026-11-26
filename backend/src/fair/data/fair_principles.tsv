@@ -1,6 +1,7 @@
 # Source: https://www.ebi.ac.uk/europepmc/webservices/rest/PMC4792175/fullTextXML (Europe PMC full text of Wilkinson et al. 2016, Scientific Data 3:160018, doi 10.1038/sdata.2016.18, box 'The FAIR Guiding Principles'), fetched 2026-11-26.
-# Licence: CC BY 4.0 (stated in the article's licence element).
+# Licence: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (stated in the article's licence element); whitespace normalised (adapted).
 # Columns: sub-principle, text exactly as in the box.
+# Third-party notice, licence and attribution: see THIRD_PARTY.md in this folder.
 F1	(meta)data are assigned a globally unique and persistent identifier
 F2	data are described with rich metadata (defined by R1 below)
 F3	metadata clearly and explicitly include the identifier of the data it describes

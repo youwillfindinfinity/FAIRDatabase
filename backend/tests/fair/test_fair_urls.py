@@ -33,3 +33,18 @@ def test_is_local_host():
         assert urls.is_local_host(host)
     for host in ("fair.example.org", "8.8.8.8"):
         assert not urls.is_local_host(host)
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("host", ["127.1", "0x7f.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "10.1", "192.168.1", "0"])
+def test_shorthand_and_odd_spellings_of_local_addresses_count_as_local(host):
+    from src.fair.urls import configured_base, is_local_host
+    assert is_local_host(host) is True
+    assert configured_base({"FAIRDB_PUBLIC_URL": f"https://{host}/"}) == ""
+
+
+def test_a_public_numeric_address_and_a_real_name_are_not_local():
+    from src.fair.urls import is_local_host
+    assert is_local_host("8.8.8.8") is False and is_local_host("data.example.org") is False

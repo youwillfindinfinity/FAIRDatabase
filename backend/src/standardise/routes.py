@@ -36,7 +36,7 @@ routes = Blueprint("standardise_routes", __name__)
 
 
 def _page(template, status=200, **context):
-    return render_template(template, user_email=session.get("email", ""),
+    return render_template(template, user_email=session.get("email", ""), current_path=request.path,
                            loinc_notice=concept_dictionary.loinc_notice(), **context), status
 
 

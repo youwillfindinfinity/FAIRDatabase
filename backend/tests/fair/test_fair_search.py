@@ -116,3 +116,27 @@ def test_a_search_failure_is_logged_without_its_message(caplog):
                 raise RuntimeError("row (typed-secret) failed")
     search.add_matches(Boom(), [], "x", "u1", "tester")
     assert "RuntimeError" in caplog.text and "typed-secret" not in caplog.text
+
+
+def test_a_non_admin_never_matches_another_users_fair_text(monkeypatch):
+    seen = []
+
+    def readable(cur, tables, user, role):
+        seen.append((tuple(tables), user, role))
+        return []                                    # nothing of the other user's is readable to this caller
+    monkeypatch.setattr(search, "filter_readable_tables", readable)
+    cur = Cur({"metadata": ["theirs_p1"], "concepts": ["theirs_std_p1"]})
+    assert search.add_matches(cur, ["mine"], "pfas", "me", "tester") == ["mine"]
+    assert seen and seen[0][1:] == ("me", "tester")
+
+
+def test_a_failing_strict_lookup_of_demo_copies_adds_nothing(monkeypatch):
+    def provider(cur, uid):
+        return set()
+
+    def strict(cur, uid):
+        raise RuntimeError("copies lookup failed")
+    provider.fail_closed = strict
+    hidden.register_hidden_tables(provider)
+    cur = Cur({"metadata": ["fair_p1"]})
+    assert search.add_matches(cur, ["col"], "pfas", "u1", "tester") == ["col"]

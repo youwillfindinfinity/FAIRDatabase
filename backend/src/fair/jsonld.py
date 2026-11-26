@@ -38,7 +38,7 @@ def build(view: View) -> dict:
         "publisher": _typed("Organization", name=md.publisher) if md.publisher else None,
         "datePublished": str(md.publication_year) if md.publication_year else None,
         "license": lic.url if lic else None,
-        "isAccessibleForFree": True if md.access == "open" else (False if md.access == "on_request" else None),
+        "isAccessibleForFree": True if md.access == "open" else None,   # on request does not say it costs money
         "conditionsOfAccess": md.access_conditions or None,
         "funder": [_typed("Organization", name=f.funder) for f in md.funding] or None,
         "inLanguage": md.language or None,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import socket
 from urllib.parse import urlsplit
 
 __all__ = ["configured_base", "is_local_host"]
@@ -25,6 +26,10 @@ def is_local_host(host: str) -> bool:
     try:
         return not ipaddress.ip_address(host).is_global
     except ValueError:
+        pass
+    try:        # shorthand spellings that browsers and resolvers accept: 127.1, 0x7f.1, 0177.0.0.1, 2130706433
+        return not ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(host))).is_global
+    except (OSError, ValueError):
         pass
     return host in _LOCAL_NAMES or host.endswith((".localhost", ".local", ".internal")) or "." not in host
 

@@ -166,7 +166,8 @@ def test_the_word_rule_counts_distinct_words_with_letters():
     from src.fair.metadata import has_words, word_count
     assert word_count("Serum PFAS, serum pfas; (PFOA)") == 3 and word_count("12 34 56") == 0 and word_count("") == 0
     assert has_words("one two three four five", "provenance") and not has_words("one two three four", "provenance")
-    assert has_words("a b c d e f g h", "description") and not has_words("a b c d e f g", "description")
+    assert has_words("ab cd ef gh ij kl mn op", "description") and not has_words("ab cd ef gh ij kl mn", "description")
+    assert word_count("a b c d e f g h i") == 0 and word_count("x1 ab a2b 4a") == 2   # only words with 2 letters count
     assert has_words("UCUM units", "community_standard") and not has_words("UCUM", "community_standard")
 
 
