@@ -30,6 +30,7 @@ from src.visualization.routes import routes as visualization_routes
 from src.admin.routes import routes as admin_routes
 from src.demo.routes import routes as demo_routes
 from src.standardise.routes import routes as standardise_routes
+from src.fair.routes import routes as fair_routes
 
 from config import load_settings, require_strong_secret_key
 
@@ -217,6 +218,7 @@ def create_app(db_name=None):
     app.register_blueprint(admin_routes, url_prefix="/admin")
     app.register_blueprint(demo_routes, url_prefix="/api/demo")
     app.register_blueprint(standardise_routes, url_prefix="/standardise")
+    app.register_blueprint(fair_routes, url_prefix="/fair")
 
     # Plugin discovery + blueprint/template mounting. Runs alongside the
     # hardcoded registrations above; a no-op until plugins land under

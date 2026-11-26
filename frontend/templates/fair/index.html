@@ -1,0 +1,28 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}FAIR{% endblock %}
+{% block content %}
+{% include "fair/_chrome.html" %}
+<div class="fr">
+  <h1>Make a dataset FAIR</h1>
+  <p>Describe a dataset so others can find it, say how it can be used, give it a local identifier and check how FAIR it is.
+     The check is a self-assessment of what this platform can see, not a certification.</p>
+  <div class="fr-panel">
+    <table>
+      <thead><tr><th>Dataset</th><th>FAIR score</th><th></th></tr></thead>
+      <tbody>
+      {% for d in datasets %}
+        <tr>
+          <td>{{ d.main_table }}</td>
+          <td>{% if scores.get(d.id) is not none %}{{ scores[d.id] }} of 100 (self-assessment){% else %}not checked yet{% endif %}</td>
+          <td>
+            <a href="{{ url_for('fair_routes.describe', dataset_id=d.id) }}"{% if loop.first %} data-guide="fair-dataset"{% endif %}>Describe</a>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3">You have no datasets yet. <a href="/dashboard/upload">Upload one</a>.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

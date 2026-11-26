@@ -1,0 +1,68 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}FAIR · Describe{% endblock %}
+{% block content %}
+{% with step="describe" %}{% include "fair/_chrome.html" %}{% endwith %}
+<div class="fr">
+  <h1>Describe the dataset</h1>
+  <p>People find and reuse a dataset through its description. These fields follow the DataCite metadata properties.
+     Only title, creators, publisher and publication year are required by DataCite; the rest earns credit in the score.</p>
+  {% if errors %}
+    <div class="fr-alert" role="alert"><strong>Nothing was saved.</strong>
+      <ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  <form method="post" action="{{ url_for('fair_routes.describe', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="fr-panel" data-guide="fair-describe-form">
+      <label for="title">Title</label>
+      <input type="text" id="title" name="title" maxlength="300" value="{{ v.get('title', '') }}">
+      <label for="publisher">Publisher</label>
+      <input type="text" id="publisher" name="publisher" maxlength="200" value="{{ v.get('publisher', '') }}">
+      <label for="publication_year">Publication year</label>
+      <input type="number" id="publication_year" name="publication_year" min="1900" max="2200" value="{{ v.get('publication_year', '') }}">
+      <label for="description">Description</label>
+      <textarea id="description" name="description" rows="5" maxlength="4000">{{ v.get('description', '') }}</textarea>
+      <label for="subjects">Subjects (one per line)</label>
+      <textarea id="subjects" name="subjects" rows="4">{{ v.get('subjects', '') }}</textarea>
+      <label for="language">Language code (for example en or nl)</label>
+      <input type="text" id="language" name="language" data-guide="fair-language" maxlength="35" value="{{ v.get('language', '') }}">
+      <h2 style="font-size:1.05rem" class="mt-3">Creators</h2>
+      {% for i in creator_rows %}
+        <div class="row g-2"><div class="col-md-5"><input type="text" name="creator_name_{{ i }}" maxlength="200" placeholder="Name" aria-label="Creator {{ i + 1 }} name" value="{{ v.get('creator_name_' ~ i, '') }}"></div>
+        <div class="col-md-3"><input type="text" name="creator_orcid_{{ i }}" maxlength="19" placeholder="ORCID (optional)" aria-label="Creator {{ i + 1 }} ORCID" value="{{ v.get('creator_orcid_' ~ i, '') }}"></div>
+        <div class="col-md-4"><input type="text" name="creator_affiliation_{{ i }}" maxlength="200" placeholder="Affiliation (optional)" aria-label="Creator {{ i + 1 }} affiliation" value="{{ v.get('creator_affiliation_' ~ i, '') }}"></div></div>
+      {% endfor %}
+      <h2 style="font-size:1.05rem" class="mt-3">Related identifiers (optional)</h2>
+      {% for i in related_rows %}
+        <div class="row g-2"><div class="col-md-5"><input type="text" name="related_id_{{ i }}" maxlength="300" placeholder="Identifier or web address" aria-label="Related {{ i + 1 }} identifier" value="{{ v.get('related_id_' ~ i, '') }}"></div>
+        <div class="col-md-3"><select name="related_type_{{ i }}" aria-label="Related {{ i + 1 }} type"><option value="">Type</option>{% for t in id_types %}<option value="{{ t }}"{% if v.get('related_type_' ~ i) == t %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><select name="related_rel_{{ i }}" aria-label="Related {{ i + 1 }} relation"><option value="">Relation</option>{% for t in relations %}<option value="{{ t }}"{% if v.get('related_rel_' ~ i) == t %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div></div>
+      {% endfor %}
+      <h2 style="font-size:1.05rem" class="mt-3">Funding (optional)</h2>
+      {% for i in funding_rows %}
+        <div class="row g-2"><div class="col-md-7"><input type="text" name="funding_funder_{{ i }}" maxlength="200" placeholder="Funder" aria-label="Funder {{ i + 1 }}" value="{{ v.get('funding_funder_' ~ i, '') }}"></div>
+        <div class="col-md-5"><input type="text" name="funding_award_{{ i }}" maxlength="100" placeholder="Award number (optional)" aria-label="Award {{ i + 1 }}" value="{{ v.get('funding_award_' ~ i, '') }}"></div></div>
+      {% endfor %}
+      <label for="provenance">Provenance: where the data came from and how it was made</label>
+      <textarea id="provenance" name="provenance" data-guide="fair-provenance" rows="3" maxlength="3000">{{ v.get('provenance', '') }}</textarea>
+      <label for="community_standard">Community standard followed (optional)</label>
+      <input type="text" id="community_standard" name="community_standard" data-guide="fair-community-standard" maxlength="300" value="{{ v.get('community_standard', '') }}">
+    </div>
+
+    <div class="fr-panel" data-guide="fair-licence">
+      <h2 style="font-size:1.05rem">Licence and access</h2>
+      <p class="fr-note mb-2">Data about people is rarely open. "Access on request, under conditions" is a valid FAIR choice: what matters is a clear procedure.</p>
+      <label><input type="radio" name="access" value="" {% if not v.get('access') %}checked{% endif %}> Not decided yet</label>
+      <label><input type="radio" name="access" value="open" {% if v.get('access') == 'open' %}checked{% endif %}> Open, under a licence</label>
+      <select name="licence" aria-label="Licence">
+        <option value="">Choose a licence</option>
+        {% for l in licences %}<option value="{{ l.id }}"{% if v.get('licence') == l.id %} selected{% endif %}>{{ l.name }} ({{ l.id }})</option>{% endfor %}
+      </select>
+      <label><input type="radio" name="access" value="on_request" {% if v.get('access') == 'on_request' %}checked{% endif %}> On request, under conditions</label>
+      <label for="access_conditions">Conditions (at least 20 characters)</label>
+      <textarea id="access_conditions" name="access_conditions" rows="3" maxlength="2000">{{ v.get('access_conditions', '') }}</textarea>
+      <label for="access_contact">Contact for access requests (an e-mail address or a web address)</label>
+      <input type="text" id="access_contact" name="access_contact" maxlength="200" value="{{ v.get('access_contact', '') }}">
+    </div>
+    <button type="submit" class="btn btn-primary-custom" data-guide="fair-save-metadata">Save the description</button>
+  </form>
+</div>
+{% endblock %}

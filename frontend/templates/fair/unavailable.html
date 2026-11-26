@@ -1,0 +1,10 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}FAIR{% endblock %}
+{% block content %}
+{% include "fair/_chrome.html" %}
+<div class="fr"><div class="fr-panel" role="alert">
+  <h1>FAIR</h1>
+  <p>{{ message }}</p>
+  <p><a href="/dashboard">Back to the dashboard</a></p>
+</div></div>
+{% endblock %}
