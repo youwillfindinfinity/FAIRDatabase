@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from kernel import trace
@@ -19,8 +19,9 @@ from src.auth.guest import register_post_purge_hook, register_purge_hook
 from src.dashboard.helpers import assert_can_modify_dataset
 from src.standardise import store as std_store
 
-from . import metadata, sources, store
+from . import checks, datacite, jsonld, metadata, sources, store
 from .logs import log_failure
+from .urls import configured_base
 
 ROLES = ("admin", "curator", "tester")
 UNAVAILABLE = "FAIR is not set up on this database yet; ask an admin."
@@ -46,6 +47,12 @@ def _rollback():
 
 def _emit(event, plain, technical):
     trace.emit(event, plain=plain, technical=technical, pillar="fair")
+
+
+def _base() -> tuple:
+    """(address, configured): the platform's public address; ``configured`` is False when it is only this request's."""
+    configured = configured_base()
+    return (configured, True) if configured else (request.url_root.rstrip("/"), False)
 
 
 def _guard(dataset_id, fn):
@@ -131,10 +138,119 @@ def _describe(cur, source):
     _emit("fair.metadata_saved", f"You saved the description of the dataset: {metadata.filled_fields(md)} fields filled in.",
           {"dataset_id": source["id"], "filled_fields": metadata.filled_fields(md)})
     flash("The description is saved.", "info")
-    return redirect(url_for("fair_routes.index"))
+    return redirect(url_for("fair_routes.score", dataset_id=source["id"]))
 
 
 @routes.route("/<int:dataset_id>/describe", methods=["GET", "POST"])
 @login_required(*ROLES)
 def describe(dataset_id):
     return _guard(dataset_id, _describe)
+
+
+# ---- score and identifier ---------------------------------------------------------------------------------------
+
+def _score_page(cur, source, status=200):
+    view = store.load_view(cur, source["id"], g.user, *_base())
+    return _page("fair/score.html", status, source=source, view=view, assessment=checks.assess(view),
+                 history=store.score_history(cur, source["id"], g.user), weights=checks.WEIGHTS)
+
+
+def _score(cur, source):
+    if request.method == "GET":
+        return _score_page(cur, source)
+    view = store.load_view(cur, source["id"], g.user, *_base())
+    assessment = checks.assess(view)               # always computed here: the client sends no score
+    store.record_score(cur, source["id"], g.user, assessment)
+    g.db.commit()
+    _emit("fair.score_computed", "You ran the FAIR self-assessment and recorded the score.",
+          {"dataset_id": source["id"], "score": int(assessment.score)})
+    flash("The score is recorded. It is a self-assessment, not a certification.", "info")
+    return redirect(url_for("fair_routes.score", dataset_id=source["id"]))
+
+
+@routes.route("/<int:dataset_id>/score", methods=["GET", "POST"])
+@login_required(*ROLES)
+def score(dataset_id):
+    return _guard(dataset_id, _score)
+
+
+def _mint(cur, source):
+    md = store.load_metadata(cur, source["id"], g.user)
+    if md is None or not md.access:
+        flash("Choose open access with a licence, or access on request, on the describe page first.", "warning")
+        return redirect(url_for("fair_routes.describe", dataset_id=source["id"]))
+    identifier, created = store.mint_identifier(cur, source["id"], g.user)
+    g.db.commit()
+    if created:
+        _emit("fair.identifier_minted", "You gave the dataset a local identifier.",
+              {"dataset_id": source["id"], "identifier": identifier, "licence": md.licence or "on_request"})
+        flash("The dataset has a local identifier now. It is not a DOI.", "info")
+    else:
+        flash("The dataset already has its identifier.", "info")
+    return redirect(url_for("fair_routes.score", dataset_id=source["id"]))
+
+
+@routes.post("/<int:dataset_id>/identifier")
+@login_required(*ROLES)
+def identifier(dataset_id):
+    return _guard(dataset_id, _mint)
+
+
+# ---- the landing page and the exports ---------------------------------------------------------------------------
+
+def _landing_target(identifier_text, fn):
+    """Owner-only lookup by identifier; an unknown, malformed or someone else's identifier is a 404."""
+    if not store.IDENTIFIER.fullmatch(identifier_text or ""):
+        abort(404)
+    try:
+        with g.db.cursor() as cur:
+            if not store.tables_ready(cur):
+                return _page("fair/unavailable.html", 503, message=UNAVAILABLE)
+            dataset_id = store.dataset_by_identifier(cur, identifier_text, g.user)
+            if dataset_id is None:
+                abort(404)
+            source = std_store.own_dataset(cur, dataset_id, g.user)
+            if source is None:
+                abort(404)
+            view = store.load_view(cur, dataset_id, g.user, *_base())
+            return fn(source, view)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _rollback()
+        log_failure(_log, "fair landing page", exc)
+        return _page("fair/unavailable.html", 503, message=TRY_AGAIN)
+
+
+@routes.get("/id/<identifier_text>")
+@login_required(*ROLES)
+def landing(identifier_text):
+    def render(source, view):
+        doc = jsonld.build(view)
+        return _page("fair/landing.html", source=source, view=view, jsonld=doc, licence=sources.licence(
+            view.metadata.licence) if view.metadata else None, export_problems=datacite.problems(view))
+    return _landing_target(identifier_text, render)
+
+
+@routes.get("/id/<identifier_text>/datacite.xml")
+@login_required(*ROLES)
+def datacite_xml(identifier_text):
+    def render(source, view):
+        try:
+            body = datacite.build_xml(view)
+        except datacite.ExportError:
+            abort(409)
+        return Response(body, mimetype="application/xml", headers={
+            "Content-Disposition": 'attachment; filename="datacite.xml"', "X-Content-Type-Options": "nosniff"})
+    return _landing_target(identifier_text, render)
+
+
+@routes.get("/id/<identifier_text>/dataset.jsonld")
+@login_required(*ROLES)
+def dataset_jsonld(identifier_text):
+    import json
+
+    def render(source, view):
+        return Response(json.dumps(jsonld.build(view), indent=2), mimetype="application/ld+json", headers={
+            "Content-Disposition": 'attachment; filename="dataset.jsonld"', "X-Content-Type-Options": "nosniff"})
+    return _landing_target(identifier_text, render)

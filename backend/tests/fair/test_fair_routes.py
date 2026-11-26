@@ -4,11 +4,12 @@ import pytest
 from plugins.pipeline_demo.catalogue import check_technical
 from src.auth import decorators
 from src.fair import routes as fair_routes, store
-from fair_helpers import VALID_FORM, flashed
+from fair_helpers import IDENT, VALID_FORM, flashed
 
-ALL_GET = ["/fair/", "/fair/7/describe"]
-ALL_POST = ["/fair/7/describe"]
-DATASET_GET = ["/fair/7/describe"]
+ALL_GET = ["/fair/", "/fair/7/describe", "/fair/7/score", f"/fair/id/{IDENT}", f"/fair/id/{IDENT}/datacite.xml",
+           f"/fair/id/{IDENT}/dataset.jsonld"]
+ALL_POST = ["/fair/7/describe", "/fair/7/score", "/fair/7/identifier"]
+DATASET_GET = ["/fair/7/describe", "/fair/7/score"]
 
 
 @pytest.mark.parametrize("path", ALL_GET)
@@ -92,7 +93,7 @@ def test_the_describe_page_has_the_form_the_licence_choice_and_the_guide_hooks_i
                  "access_conditions", "access_contact"):
         assert f'name="{name}"' in html
     assert 'name="csrf_token"' in html and "CC-BY-4.0" in html
-    for hook in ("fair-describe-form", "fair-licence", "fair-save-metadata"):
+    for hook in ("fair-describe-form", "fair-licence", "fair-save-metadata", "fair-to-score"):
         assert f'data-guide="{hook}"' in html
     assert "color:#111" in html and "background:#fff" in html
 
@@ -101,7 +102,7 @@ def test_saving_stores_the_metadata_commits_then_emits_the_event_with_counts_onl
     marker = "UNIQUE-TYPED-TEXT-9876"
     form = dict(VALID_FORM, title="PFAS " + marker)
     r = ctx.post("/fair/7/describe", data=form)
-    assert r.status_code == 302 and r.headers["Location"].endswith("/fair/")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/fair/7/score")
     assert ctx.state["saved"][0].title.endswith(marker) and ctx.db.commits == 1
     ev = next(e for e in events if e.event == "fair.metadata_saved")
     assert ev.technical == {"dataset_id": 7, "filled_fields": 7} and ev.pillar == "fair"

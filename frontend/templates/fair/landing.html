@@ -1,0 +1,34 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}FAIR · Landing page{% endblock %}
+{% block content %}
+{% with step="landing" %}{% include "fair/_chrome.html" %}{% endwith %}
+{% set md = view.metadata %}
+<div class="fr">
+  <h1>{% if md and md.title %}{{ md.title }}{% else %}Dataset {{ source.id }}{% endif %}</h1>
+  <p class="fr-note">Local identifier <code style="color:#111">{{ view.identifier }}</code>. It is local to this platform and is not a DOI.
+     Only you can open this page.</p>
+  {% if md %}
+  <div class="fr-panel">
+    <table>
+      <tr><th>Publisher</th><td>{{ md.publisher }}</td></tr>
+      <tr><th>Publication year</th><td>{{ md.publication_year }}</td></tr>
+      <tr><th>Creators</th><td>{% for c in md.creators %}{{ c.name }}{% if c.orcid %} (ORCID {{ c.orcid }}){% endif %}{% if c.affiliation %}, {{ c.affiliation }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>
+      <tr><th>Description</th><td>{{ md.description }}</td></tr>
+      <tr><th>Subjects</th><td>{{ md.subjects|join(", ") }}</td></tr>
+      <tr><th>Licence and access</th><td>
+        {% if md.access == "open" and licence %}Open: <a href="{{ licence.url }}" rel="noopener noreferrer">{{ licence.name }} ({{ licence.id }})</a>
+        {% elif md.access == "on_request" %}On request, under conditions: {{ md.access_conditions }} Contact: {{ md.access_contact }}
+        {% else %}Not stated{% endif %}</td></tr>
+      {% if md.provenance %}<tr><th>Provenance</th><td>{{ md.provenance }}</td></tr>{% endif %}
+    </table>
+  </div>
+  {% endif %}
+  <p>
+    <a href="{{ url_for('fair_routes.datacite_xml', identifier_text=view.identifier) }}">DataCite export (XML)</a>
+    {% if export_problems %}<small>(not complete yet: {{ export_problems|join(", ") }})</small>{% endif %} ·
+    <a href="{{ url_for('fair_routes.dataset_jsonld', identifier_text=view.identifier) }}">schema.org description (JSON-LD)</a> ·
+    <a href="{{ url_for('fair_routes.score', dataset_id=source.id) }}">Score</a>
+  </p>
+  <script type="application/ld+json">{{ jsonld|tojson }}</script>
+</div>
+{% endblock %}

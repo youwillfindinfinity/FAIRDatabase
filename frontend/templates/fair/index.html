@@ -15,7 +15,8 @@
           <td>{{ d.main_table }}</td>
           <td>{% if scores.get(d.id) is not none %}{{ scores[d.id] }} of 100 (self-assessment){% else %}not checked yet{% endif %}</td>
           <td>
-            <a href="{{ url_for('fair_routes.describe', dataset_id=d.id) }}"{% if loop.first %} data-guide="fair-dataset"{% endif %}>Describe</a>
+            <a href="{{ url_for('fair_routes.describe', dataset_id=d.id) }}"{% if loop.first %} data-guide="fair-dataset"{% endif %}>Describe</a> ·
+            <a href="{{ url_for('fair_routes.score', dataset_id=d.id) }}">Score</a>
           </td>
         </tr>
       {% else %}

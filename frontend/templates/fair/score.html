@@ -1,0 +1,53 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}FAIR · Score{% endblock %}
+{% block content %}
+{% with step="score" %}{% include "fair/_chrome.html" %}{% endwith %}
+<div class="fr">
+  <h1>FAIR self-assessment</h1>
+  <p class="fr-note">This is a self-assessment of what this platform can see (15 automatic checks, one for each FAIR sub-principle).
+     It is not a certification, and a local identifier or metadata that is deleted with its dataset can never earn full credit.</p>
+  <div class="fr-panel">
+    <span class="fr-score">{{ assessment.score }}</span> of 100 <span>(current state; not recorded until you press the button)</span>
+    <form method="post" action="{{ url_for('fair_routes.score', dataset_id=source.id) }}" class="mt-2">{{ csrf_input() }}
+      <button type="submit" class="btn btn-primary-custom" data-guide="fair-run-check">Record the score</button>
+    </form>
+  </div>
+  <div class="fr-panel" data-guide="fair-score-table">
+    <table>
+      <thead><tr><th>Principle</th><th>Credit</th><th>Weight</th><th>Why</th><th>What to do</th></tr></thead>
+      <tbody>
+      {% for r in assessment.results %}
+        <tr>
+          <td><strong>{{ r.principle }}</strong><br><small>{{ principles[r.principle] }}</small></td>
+          <td>{% if r.credit == 1 %}full{% elif r.credit == 0.5 %}half{% else %}none{% endif %}</td>
+          <td>{{ weights[r.principle] }}</td>
+          <td>{{ r.why }}</td>
+          <td>{{ r.hint }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="mt-2 mb-0"><small>Principle texts: Wilkinson et al. 2016, Scientific Data 3:160018 (CC BY 4.0).</small></p>
+  </div>
+  <div class="fr-panel">
+    <h2 style="font-size:1.05rem">Local identifier</h2>
+    {% if view.identifier %}
+      <p>This dataset has the identifier <code style="color:#111">{{ view.identifier }}</code>. It is local to this platform and is not a DOI.
+         <a href="{{ url_for('fair_routes.landing', identifier_text=view.identifier) }}">Landing page</a></p>
+    {% else %}
+      <p>A persistent identifier on this platform lets the dataset be cited. It is local: registering a real DOI needs a DataCite account and is out of scope.
+         You need to have chosen a licence or access on request first.</p>
+      <form method="post" action="{{ url_for('fair_routes.identifier', dataset_id=source.id) }}">{{ csrf_input() }}
+        <button type="submit" class="btn btn-secondary-custom" data-guide="fair-mint">Get a local identifier</button>
+      </form>
+    {% endif %}
+  </div>
+  <div class="fr-panel">
+    <h2 style="font-size:1.05rem">Score history</h2>
+    {% if history %}
+      <ul class="mb-0">{% for h in history %}<li>{{ h.score }} of 100 on {{ h.at.strftime('%Y-%m-%d %H:%M') }}</li>{% endfor %}</ul>
+    {% else %}<p class="mb-0">No score recorded yet.</p>{% endif %}
+  </div>
+  <a href="{{ url_for('fair_routes.describe', dataset_id=source.id) }}">← Back to the description</a>
+</div>
+{% endblock %}

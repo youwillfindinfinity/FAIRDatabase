@@ -63,6 +63,7 @@
       <input type="text" id="access_contact" name="access_contact" maxlength="200" value="{{ v.get('access_contact', '') }}">
     </div>
     <button type="submit" class="btn btn-primary-custom" data-guide="fair-save-metadata">Save the description</button>
+    <a class="ms-3" href="{{ url_for('fair_routes.score', dataset_id=source.id) }}" data-guide="fair-to-score">Go on to the score →</a>
   </form>
 </div>
 {% endblock %}
