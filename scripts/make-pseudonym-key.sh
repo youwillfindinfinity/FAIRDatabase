@@ -24,19 +24,30 @@ if ! command -v openssl >/dev/null 2>&1; then
     exit 1
 fi
 
-# A usable key has at least 32 characters (the application refuses shorter ones).
-if grep -Eq '^FAIRDB_PSEUDONYM_KEY=[^[:space:]]{32,}[[:space:]]*$' "$ENV_FILE"; then
+# shellcheck source=pseudonym-key-lib.sh
+source "$REPO_ROOT/scripts/pseudonym-key-lib.sh"
+
+# Work on the real file when .env is a symlink, so the link itself is not replaced.
+TARGET="$(readlink -f "$ENV_FILE")"
+
+# A usable key follows the application's rule: at least 32 characters, at least 8 distinct, after trimming and quotes.
+if pk_is_good "$(pk_read "$TARGET")"; then
     echo "FAIRDB_PSEUDONYM_KEY is already set in $ENV_FILE (value not shown). Nothing changed."
     exit 0
 fi
 
+# Keep the file's own line ending.
+eol=$'\n'
+if grep -q $'\r$' "$TARGET"; then eol=$'\r\n'; fi
+
 umask 077
-tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+tmp="$(mktemp "${TARGET}.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-grep -v '^FAIRDB_PSEUDONYM_KEY=' "$ENV_FILE" > "$tmp" || true
-{ printf 'FAIRDB_PSEUDONYM_KEY='; openssl rand -hex 32; } >> "$tmp"
-chmod --reference="$ENV_FILE" "$tmp" 2>/dev/null || chmod 600 "$tmp"
-mv "$tmp" "$ENV_FILE"
+grep -Ev '^(export[[:space:]]+)?FAIRDB_PSEUDONYM_KEY=' "$TARGET" > "$tmp" || true
+if [[ -s "$tmp" && -n "$(tail -c1 "$tmp")" ]]; then printf '%s' "$eol" >> "$tmp"; fi    # last line had no newline
+{ printf 'FAIRDB_PSEUDONYM_KEY='; openssl rand -hex 32 | tr -d '\n'; printf '%s' "$eol"; } >> "$tmp"
+chmod --reference="$TARGET" "$tmp" 2>/dev/null || chmod 600 "$tmp"
+mv "$tmp" "$TARGET"
 trap - EXIT
 echo "FAIRDB_PSEUDONYM_KEY created in $ENV_FILE (value not shown). Restart the server so it takes effect."
 echo "New uploads are pseudonymised with it; tables uploaded earlier keep the hashes they have."

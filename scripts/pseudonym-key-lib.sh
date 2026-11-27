@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Shared by make-pseudonym-key.sh and bootstrap.sh (sourced, not run). Nothing here prints a key.
+#
+# A usable key follows the application's rule (backend/src/privacy/pseudonym.py): after trimming white space, a
+# trailing carriage return and one pair of surrounding quotes, at least 32 characters of which at least 8 are distinct.
+
+PK_NAME="FAIRDB_PSEUDONYM_KEY"
+
+# pk_clean VALUE: the value as the application sees it.
+pk_clean() {
+    local v="$1"
+    v="${v//$'\r'/}"
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    if [[ ${#v} -ge 2 && ( ( "${v:0:1}" == '"' && "${v: -1}" == '"' ) || ( "${v:0:1}" == "'" && "${v: -1}" == "'" ) ) ]]; then
+        v="${v:1:${#v}-2}"
+    fi
+    printf '%s' "$v"
+}
+
+# pk_is_good VALUE: success when the cleaned value is a usable key.
+pk_is_good() {
+    local v distinct
+    v="$(pk_clean "$1")"
+    [[ ${#v} -ge 32 ]] || return 1
+    distinct="$(printf '%s' "$v" | fold -w1 | LC_ALL=C sort -u | wc -l)"
+    [[ "$distinct" -ge 8 ]]
+}
+
+# pk_read FILE: the value of the last (export )FAIRDB_PSEUDONYM_KEY= line, cleaned, or nothing.
+pk_read() {
+    local raw
+    raw="$(grep -E "^(export[[:space:]]+)?${PK_NAME}=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+    pk_clean "$raw"
+}
+
+# pk_prepare_env_file FILE: create a missing file private (mode 600); an existing file keeps its mode.
+pk_prepare_env_file() {
+    [[ -e "$1" ]] || ( umask 077; : > "$1" )
+}
+
+# pk_resolve FILE: set FAIRDB_PSEUDONYM_KEY to the file's key when usable, else a new one; say which, never the value.
+pk_resolve() {
+    local v
+    v="$(pk_read "$1")"
+    if pk_is_good "$v"; then
+        FAIRDB_PSEUDONYM_KEY="$v"
+        echo "  ${PK_NAME}: kept (value not shown)"
+    else
+        FAIRDB_PSEUDONYM_KEY="$(openssl rand -hex 32)"
+        echo "  ${PK_NAME}: generated (value not shown)"
+    fi
+}

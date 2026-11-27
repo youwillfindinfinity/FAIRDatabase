@@ -172,13 +172,6 @@ def test_the_script_replaces_a_too_short_key(tmp_path):
     assert len(env.read_text().strip().split("=", 1)[1]) == 64
 
 
-def test_bootstrap_generates_keeps_and_never_echoes_the_key():
-    text = (SCRIPT.parent / "bootstrap.sh").read_text()
-    assert 'FAIRDB_PSEUDONYM_KEY=$(read_env_var "FAIRDB_PSEUDONYM_KEY")' in text and "openssl rand -hex 32" in text
-    assert "FAIRDB_PSEUDONYM_KEY=$FAIRDB_PSEUDONYM_KEY" in text
-    assert not any("echo" in l and "$FAIRDB_PSEUDONYM_KEY" in l for l in text.splitlines())
-
-
 def test_the_compose_file_passes_the_key_to_the_flask_container_and_keeps_its_windows_line_endings():
     raw = (SCRIPT.parents[1] / "backend" / "docker-compose.yml").read_bytes()
     assert b"FAIRDB_PSEUDONYM_KEY: ${FAIRDB_PSEUDONYM_KEY:-}" in raw
@@ -191,3 +184,102 @@ def test_a_non_ascii_stored_value_is_no_match_and_raises_nothing(monkeypatch):
     assert pseudonym.matches("a", "pät-ient-é", env) is None and pseudonym.matches("a", "pät-ient-é") is None
     monkeypatch.setenv(pseudonym.ENV_NAME, KEY)
     assert stored_example(ExampleCur("pät-ient-é"), "u1", "t_p1", "pat_no", "P-1") is None
+
+
+# ---- more key script cases (temporary copies only) -------------------------------------------------------------
+
+def key_of(env):
+    lines = [l for l in env.read_bytes().decode().splitlines() if l.startswith("FAIRDB_PSEUDONYM_KEY=")]
+    assert len(lines) == 1
+    return lines[0].split("=", 1)[1]
+
+
+@pytest.mark.parametrize("old", ["a" * 40, "'" + "k" * 10 + "0123456789abcdefghij" + "'", '"' + "x" * 31 + '"'])
+def test_the_script_regenerates_a_key_the_application_would_call_weak(tmp_path, old):
+    env = tmp_path / ".env"
+    env.write_text("FAIRDB_PSEUDONYM_KEY=" + old + "\n")
+    done = run_script(env)
+    assert done.returncode == 0 and "created" in done.stdout
+    assert len(key_of(env)) == 64
+
+
+def test_the_script_keeps_a_good_key_even_when_quoted(tmp_path):
+    env = tmp_path / ".env"
+    text = 'A=1\nFAIRDB_PSEUDONYM_KEY="' + KEY + '"\n'
+    env.write_text(text)
+    done = run_script(env)
+    assert done.returncode == 0 and "Nothing changed" in done.stdout and env.read_text() == text
+
+
+def test_the_script_keeps_windows_line_endings(tmp_path):
+    env = tmp_path / ".env"
+    env.write_bytes(b"A=1\r\nFAIRDB_PSEUDONYM_KEY=short\r\nB=2\r\n")
+    assert run_script(env).returncode == 0
+    raw = env.read_bytes()
+    assert raw.count(b"\r\n") == raw.count(b"\n") == 3 and raw.startswith(b"A=1\r\n") and b"B=2\r\n" in raw
+    assert len(key_of(env).rstrip("\r")) == 64
+
+
+def test_the_script_handles_a_last_line_without_a_newline(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("A=1")
+    assert run_script(env).returncode == 0
+    assert env.read_text().startswith("A=1\nFAIRDB_PSEUDONYM_KEY=")
+
+
+def test_the_script_updates_the_target_of_a_symlinked_env_and_drops_an_export_line(tmp_path):
+    real = tmp_path / "real.env"
+    real.write_text("A=1\nexport FAIRDB_PSEUDONYM_KEY=short\n")
+    link = tmp_path / ".env"
+    link.symlink_to(real)
+    assert run_script(link).returncode == 0
+    assert link.is_symlink() and "export" not in real.read_text() and len(key_of(real)) == 64
+
+
+# ---- the bootstrap's key handling, run on temporary files -------------------------------------------------------
+
+LIB = SCRIPT.parent / "pseudonym-key-lib.sh"
+
+
+def lib(snippet, *args):
+    return subprocess.run(["bash", "-c", f'set -euo pipefail; source "{LIB}"; {snippet}', "x", *map(str, args)],
+                          capture_output=True, text=True)
+
+
+def test_bootstrap_sources_the_shared_key_handling():
+    text = (SCRIPT.parent / "bootstrap.sh").read_text()
+    assert 'source "$REPO_ROOT/scripts/pseudonym-key-lib.sh"' in text and 'pk_resolve "$ENV_FILE"' in text
+    assert 'FAIRDB_PSEUDONYM_KEY=$FAIRDB_PSEUDONYM_KEY' in text
+    assert not any("echo" in l and "$FAIRDB_PSEUDONYM_KEY" in l for l in text.splitlines())
+
+
+def test_bootstrap_generates_a_key_when_there_is_none_or_a_weak_one_and_keeps_a_good_one(tmp_path):
+    check = ('pk_resolve "$1"; [[ ${#FAIRDB_PSEUDONYM_KEY} -eq ${2} ]] && echo LEN_OK; '
+             '[[ "$FAIRDB_PSEUDONYM_KEY" == "$(pk_read "$1")" ]] && echo SAME')
+    env = tmp_path / ".env"
+    for body in ("A=1\n", "FAIRDB_PSEUDONYM_KEY=" + "a" * 40 + "\n", "FAIRDB_PSEUDONYM_KEY=short\n"):
+        env.write_text(body)
+        done = lib(check, env, 64)
+        assert "generated" in done.stdout and "LEN_OK" in done.stdout and "SAME" not in done.stdout, body
+    env.write_text("FAIRDB_PSEUDONYM_KEY=" + KEY + "\n")
+    done = lib(check, env, len(KEY))
+    assert "kept" in done.stdout and "LEN_OK" in done.stdout and "SAME" in done.stdout
+    assert KEY not in done.stdout and KEY not in done.stderr
+
+
+def test_bootstrap_keeps_a_quoted_good_key_without_its_quotes(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text('FAIRDB_PSEUDONYM_KEY="' + KEY + '"\r\n')
+    done = lib('pk_resolve "$1"; [[ "$FAIRDB_PSEUDONYM_KEY" == "$2" ]] && echo SAME', env, KEY)
+    assert "kept" in done.stdout and "SAME" in done.stdout
+
+
+def test_a_new_env_file_is_private_and_an_existing_one_keeps_its_mode(tmp_path):
+    new = tmp_path / "new.env"
+    assert lib('pk_prepare_env_file "$1"', new).returncode == 0
+    assert oct(new.stat().st_mode & 0o777) == "0o600"
+    old = tmp_path / "old.env"
+    old.write_text("A=1\n")
+    old.chmod(0o640)
+    assert lib('pk_prepare_env_file "$1"', old).returncode == 0
+    assert oct(old.stat().st_mode & 0o777) == "0o640" and old.read_text() == "A=1\n"

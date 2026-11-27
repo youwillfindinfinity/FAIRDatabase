@@ -200,13 +200,8 @@ else
 fi
 
 # Patient-identifier pseudonymisation key: kept across re-runs, generated once, never printed.
-FAIRDB_PSEUDONYM_KEY=$(read_env_var "FAIRDB_PSEUDONYM_KEY")
-if [[ ${#FAIRDB_PSEUDONYM_KEY} -lt 32 ]]; then
-    FAIRDB_PSEUDONYM_KEY=$(openssl rand -hex 32)
-    echo "  FAIRDB_PSEUDONYM_KEY: generated (value not shown)"
-else
-    echo "  FAIRDB_PSEUDONYM_KEY: kept (value not shown)"
-fi
+source "$REPO_ROOT/scripts/pseudonym-key-lib.sh"
+pk_resolve "$ENV_FILE"
 
 # --- Step 2: Derive secrets (idempotent) ---
 #
@@ -265,6 +260,8 @@ echo "  SERVICE_ROLE_KEY: set"
 # --- Step 3: Write complete .env ---
 
 echo "[WRITE] Writing $ENV_FILE ..."
+
+pk_prepare_env_file "$ENV_FILE"    # a new file is private (600); an existing file keeps its mode
 
 cat > "$ENV_FILE" << ENVEOF
 # =============================================================================
