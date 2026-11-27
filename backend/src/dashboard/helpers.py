@@ -8,7 +8,7 @@ exception types without bumping the kernel surface and migrating callers under
 ``backend/plugins/``.
 """
 
-from hashlib import sha256
+from src.privacy.pseudonym import pseudonymise
 from werkzeug.utils import secure_filename
 from flask import current_app
 from psycopg2 import sql
@@ -463,7 +463,7 @@ def pg_insert_data_rows(
     for row in rows:
         if len(row) < 2:
             continue
-        patient_hash = sha256(row[0].encode()).hexdigest() if hash_ids else row[0]
+        patient_hash = pseudonymise(row[0]) if hash_ids else row[0]    # keyed when FAIRDB_PSEUDONYM_KEY is set
         values = row[1:][col_start:col_end]
         if len(values) != len(clean_cols):
             continue

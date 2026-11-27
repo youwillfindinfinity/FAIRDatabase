@@ -19,6 +19,7 @@ CORE_SECRETS = frozenset(
         "POSTGRES_PASSWORD",
         "SECRET_KEY",
         "ADMIN_EMAIL",
+        "FAIRDB_PSEUDONYM_KEY",
     }
 )
 

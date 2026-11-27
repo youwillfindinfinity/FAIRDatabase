@@ -22,6 +22,8 @@ from src.privacy.helpers import (
     clip_gradients,
 )
 from src.privacy.identifiers import IdentifierHit, detect_identifier_columns
+from src.privacy.pseudonym import algorithm as pseudonym_algorithm
+from src.privacy.pseudonym_example import stored_example as pseudonym_example
 
 # RDP-based DP accounting — physically relocated into the kernel in Phase 5
 # (was src/federated/fl_privacy.py).
@@ -46,4 +48,7 @@ __all__ = [
     # identifier detection
     "detect_identifier_columns",
     "IdentifierHit",
+    # pseudonyms: the key and the matcher stay in the core; a plugin gets the name of the algorithm and the owner-scoped example
+    "pseudonym_algorithm",
+    "pseudonym_example",
 ]
