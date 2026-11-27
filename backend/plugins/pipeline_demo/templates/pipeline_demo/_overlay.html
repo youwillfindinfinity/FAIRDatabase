@@ -253,9 +253,19 @@
     text("pd-hint", "Hint " + (i + 1) + " of " + hints.length + ": " + hints[i]);
     hintIndex = Math.min(hintIndex + 1, hints.length - 1);
   });
+  // Opening the drawer once per page asks the server to record one patient number before and after pseudonymisation
+  // (the "Look at the hashed patient IDs" mission). Fire and forget: the drawer's own polling shows the event.
+  var pseudonymsAsked = false;
+  function askPseudonyms() {
+    if (pseudonymsAsked || typeof fetch !== "function") return;
+    pseudonymsAsked = true;
+    try { fetch("/demo/api/pseudonyms/viewed", { method: "POST", credentials: "same-origin" }).catch(function () {}); }
+    catch (e) { /* the drawer works without it */ }
+  }
   drawerBtn.addEventListener("click", function () {
     var open = !isOpen();
     setDrawer(open, !open);
+    if (open) askPseudonyms();
   });
   closeBtn.addEventListener("click", function () { setDrawer(false, true); });
   document.addEventListener("keydown", function (e) {

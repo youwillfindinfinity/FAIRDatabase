@@ -453,6 +453,42 @@ def api_state():
     })
 
 
+@routes.post("/api/pseudonyms/viewed")
+@login_required(*DEMO_ROLES)
+def pseudonyms_viewed():
+    """The drawer was opened: record one patient number before and after pseudonymisation (once per session).
+
+    The values go only into the event's data fields, which the owner sees in the drawer and the chat guide never gets.
+    The answer says whether an event was recorded, never what it contains.
+    """
+    ctx = _session_context()
+    if ctx is None:
+        return jsonify({"emitted": False})
+    row, story, _ = ctx
+    try:
+        with g.db.cursor() as cur:
+            if loading.pseudonyms_already_viewed(cur, row["id"]):
+                return jsonify({"emitted": False})
+            datasets = [d for d in loading.session_datasets(g.db, row["id"]) if d["role"] in ("main", "party")]
+            found = loading.pseudonym_example(cur, g.user, story, datasets[0]) if datasets else None
+    except Exception as exc:  # noqa: BLE001 — the drawer must work without it
+        recorder._safe_rollback(g.db)
+        _log.warning("could not read a pseudonym example: %s", type(exc).__name__)
+        return jsonify({"emitted": False})
+    if found is None:
+        return jsonify({"emitted": False})
+    dataset_id, algorithm, before, after = found
+    trace.emit("intake.pseudonyms_viewed",
+               plain="You looked at how a patient number is stored: the number is replaced by a keyed hash "
+                     "that cannot be turned back." if algorithm == "HMAC-SHA256" else
+                     "You looked at how a patient number is stored. Here it is a plain hash: set "
+                     "FAIRDB_PSEUDONYM_KEY so that guessing numbers and hashing them does not work.",
+               technical={"dataset_id": dataset_id, "algorithm": algorithm,
+                          "example_before": before, "example_after": after},
+               data_fields=("example_before", "example_after"), pillar="intake")
+    return jsonify({"emitted": True})
+
+
 @routes.get("/api/events")
 @login_required(*DEMO_ROLES)
 def api_events():

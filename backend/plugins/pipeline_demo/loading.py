@@ -18,7 +18,7 @@ from .datasets import generate
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
            "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
-           "demo_dataset_ids", "assert_fair_erased", "fair_scores"]
+           "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -346,3 +346,33 @@ def fair_scores(db, owner_id, dataset_ids) -> dict:
         _log.error("could not read the FAIR scores for the board: %s (pgcode %s)", type(exc).__name__,
                    getattr(exc, "pgcode", None))
         return {}
+
+
+def pseudonyms_already_viewed(cur, session_id) -> bool:
+    """True when this session already recorded ``intake.pseudonyms_viewed``."""
+    cur.execute("SELECT 1 FROM _fd.pipeline_demo_events WHERE session_id = %s AND event = %s LIMIT 1",
+                (session_id, "intake.pseudonyms_viewed"))
+    return cur.fetchone() is not None
+
+
+def pseudonym_example(cur, owner_id, story, dataset):
+    """One patient identifier before and after: ``(dataset_id, algorithm, before, after)`` or None.
+
+    ``before`` is the first patient number of the site's demo file (a made-up identifier); ``after`` is what the
+    platform stored for it, read by the core from the owner's own table (``kernel.privacy.pseudonym_example``: the matching
+    stays in the core). The algorithm is only named when recomputing the stored value from ``before`` really gives it; a
+    table written under another key gives None, and nothing is shown. The key itself never leaves the core.
+    """
+    path = next((p for ref, p in generate.site_files(story.dataset) if ref.name == dataset["site"]), None)
+    if path is None:
+        return None
+    try:
+        header, rows = kd.read_table(path)
+    except (kd.TableError, OSError):
+        return None
+    if not rows or not header:
+        return None
+    found = privacy.pseudonym_example(cur, owner_id, dataset["first_table"], header[0], rows[0][0])
+    if found is None:
+        return None
+    return dataset["dataset_id"], found[0], rows[0][0], found[1]
