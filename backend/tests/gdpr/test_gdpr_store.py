@@ -8,6 +8,8 @@ from src.datasets.loader import CreatedDataset
 from src.privacy import gdpr_store as store, risk
 from src.standardise import store as std_store
 
+from gdpr_helpers import BudgetCur
+
 
 class Cur:
     def __init__(self, answers=None, rights=None, missing=(), counts=None, audit=True, audit_rights=None):
@@ -123,41 +125,14 @@ def test_the_protection_and_the_latest_copies_are_read_by_owner():
     assert store.latest_protections(cur, "u1", [7]) == {7: 99} and store.latest_protections(Cur(), "u1", []) == {}
 
 
-class BudgetCur:
-    """Answers the lineage and the atomic UPDATE with real float arithmetic: ``budgets = {dataset id: [total, spent]}``."""
-
-    def __init__(self, budgets, lineage=None):
-        self.budgets, self.lineage = budgets, lineage if lineage is not None else sorted(budgets)
-        self.sql, self.params, self.rows = [], [], []
-
-    def execute(self, sql, params=()):
-        text = " ".join(sql.split())
-        self.sql.append(text)
-        self.params.append(params)
-        if text.startswith("SELECT to_regclass"):
-            self.rows = [("_fd.fl_epsilon_budget",)]
-        elif text.startswith("WITH RECURSIVE"):
-            self.rows = [(i, self.budgets[i][0], self.budgets[i][1]) for i in self.lineage if i in self.budgets]
-        elif text.startswith("UPDATE _fd.fl_epsilon_budget"):
-            amount, ds, _, tolerance = params
-            total, spent = self.budgets[ds]
-            if spent + amount <= total + tolerance:
-                self.budgets[ds][1] = spent + amount
-                self.rows = [(self.budgets[ds][1],)]
-            else:
-                self.rows = []
-
-    def fetchone(self): return self.rows[0] if self.rows else None
-    def fetchall(self): return list(self.rows)
-
-
 def test_the_lineage_is_the_chain_to_the_root_and_all_its_descendants_for_this_owner_only():
     cur = BudgetCur({3: [3.0, 1.0], 9: [2.0, 0.5]})
     got = store.lineage_budgets(cur, 9, "u1")
     assert [b["dataset_id"] for b in got] == [3, 9] and got[0]["remaining"] == 2.0 and got[1]["remaining"] == 1.5
     sql = next(s for s in cur.sql if s.startswith("WITH RECURSIVE"))
     assert "_fd.dataset_versions" in sql and sql.count("v.owner_id = %s") == 4 - 1 and "UNION SELECT %s::bigint" in sql
-    assert cur.params[-1] == (9, "u1", "u1", "u1", 9)
+    assert cur.params[-1] == (9, "u1", "u1", "u1", 9, "u1")
+    assert "FROM _fd.metadata_tables m WHERE m.id = b.dataset_id AND m.owner_id = %s" in sql   # every id taken is the owner's
     assert sql.count("v.source_dataset_id IS NOT NULL") == 2          # a deleted source (NULL) is no parent: the copy is a root
     assert store.lineage_budgets(Cur(missing=["_fd.fl_epsilon_budget"]), 7, "u1") == []
     assert store.lineage_budgets(BudgetCur({}), 7, "u1") == []
@@ -177,8 +152,8 @@ def test_when_one_budget_in_the_lineage_does_not_fit_none_is_kept_after_the_roll
     budgets = {3: [10.0, 0.0], 9: [1.0, 0.5]}
     cur = BudgetCur(budgets)
     assert store.charge_budgets(cur, 9, "u1", 0.8) is None
-    assert budgets[9] == [1.0, 0.5]                    # the one that did not fit was not charged; the caller rolls back the rest
-    assert budgets[3][1] == 0.8
+    assert budgets == {3: [10.0, 0.0], 9: [1.0, 0.5]}   # the savepoint undoes the charge already made on budget 3
+    assert any(s.startswith("SAVEPOINT gdpr_charge") for s in cur.sql) and any(s.startswith("ROLLBACK TO SAVEPOINT gdpr_charge") for s in cur.sql)
 
 
 def test_ten_charges_of_a_tenth_against_one_all_succeed_and_an_eleventh_does_not():
@@ -258,3 +233,39 @@ def test_the_repeat_check_takes_the_lock_and_keys_on_plan_k_and_the_sorted_sensi
     assert "owner_id = %s" in cur.sql[1] and json.loads(cur.params[1][-1]) == ["a", "b"] and cur.params[1][2] == 5
     assert store.existing_protection(Cur(), 7, "u1", [], 5) is None
     assert store.existing_protection(Cur({"SELECT max": [(None,)]}), 7, "u1", [], 5) is None
+
+
+@pytest.mark.parametrize("amount", [-5.0, 0, 0.0, float("nan"), float("inf"), float("-inf")])
+def test_an_amount_that_is_not_a_positive_finite_number_is_refused_before_any_sql(amount):
+    cur = BudgetCur({7: [1.0, 0.0]})
+    with pytest.raises(ValueError):
+        store.charge_budgets(cur, 7, "u1", amount)
+    assert cur.sql == [] and cur.budgets == {7: [1.0, 0.0]}
+
+
+def test_a_refusal_leaves_no_partial_charge_whatever_the_caller_does_next():
+    budgets = {3: [10.0, 1.0], 5: [10.0, 2.0], 9: [1.0, 0.9]}
+    assert store.charge_budgets(BudgetCur(budgets), 9, "u1", 0.5) is None
+    assert budgets == {3: [10.0, 1.0], 5: [10.0, 2.0], 9: [1.0, 0.9]}
+
+
+def test_a_budget_table_with_the_wrong_column_type_fails_closed_with_a_fixed_sentence_and_logs_only_class_and_code(caplog):
+    import psycopg2.errors
+    err = psycopg2.errors.UndefinedFunction("operator does not exist: uuid = bigint SECRET")
+    cur = BudgetCur({7: [1.0, 0.0]})
+    cur.fail_lineage = err
+    with pytest.raises(store.GdprProblem, match="privacy budget .* cannot be checked"):
+        store.lineage_budgets(cur, 7, "u1")
+    assert "UndefinedFunction" in caplog.text and "SECRET" not in caplog.text and "uuid = bigint" not in caplog.text
+    with pytest.raises(store.GdprProblem):
+        store.charge_budgets(cur, 7, "u1", 0.5)
+
+
+def test_the_protected_copy_needs_one_output_row_per_kept_source_row_and_one_flag_per_patient(monkeypatch):
+    monkeypatch.setattr(store.loader, "create_owned_dataset", lambda cur, **kw: pytest.fail("must not be reached"))
+    common = dict(owner_id="u1", source={"id": 7, "main_table": "t", "description": ""}, patient_col="pid", header=["a"],
+                  plan=[], dropped=[], k_target=5, k_achieved=5, classes=1, p29_before=None, p29_after=None)
+    with pytest.raises(ValueError):
+        store.create_protected(Cur(), rows=[["x"]], patients=["h0", "h1"], keep=[True, False, True], **common)
+    with pytest.raises(ValueError):
+        store.create_protected(Cur(), rows=[["x"], ["y"]], patients=["h0", "h1"], keep=[True, False], **common)

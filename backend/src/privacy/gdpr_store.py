@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+
+import psycopg2
 
 from src.datasets import hidden, loader
 from src.standardise import store as std_store
@@ -26,6 +29,9 @@ _log = logging.getLogger(__name__)
 
 class GdprProblem(ValueError):
     """The dataset cannot be assessed or protected here; the message is a fixed plain sentence."""
+
+
+BUDGET_UNREADABLE = "The privacy budget of this dataset cannot be checked right now, so nothing was released."
 
 
 class EraseIncomplete(RuntimeError):
@@ -111,6 +117,8 @@ def create_protected(cur, *, owner_id, source, patient_col, header, rows, patien
     pseudonymised at upload and linkage between the versions must keep working. The version is flagged ``demo_hidden``
     like a standardised copy is (fail closed: hidden when that cannot be told). The source is not touched.
     """
+    if len(keep) != len(patients) or len(rows) != sum(1 for kp in keep if kp):
+        raise ValueError("the output rows must match the rows kept from the source")
     _lock(cur, source["id"])
     cur.execute("SELECT table_name FROM _fd.metadata_tables WHERE main_table = %s AND owner_id = %s",
                 (source["main_table"], owner_id))
@@ -199,9 +207,17 @@ def lineage_budgets(cur, dataset_id, owner_id) -> list:
     cur.execute("SELECT to_regclass('_fd.fl_epsilon_budget')")
     if not cur.fetchone()[0]:
         return []
-    cur.execute(_LINEAGE + "SELECT b.dataset_id, b.total_budget, b.spent FROM _fd.fl_epsilon_budget b "
-                "WHERE b.dataset_id IN (SELECT id FROM down UNION SELECT %s::bigint) ORDER BY b.dataset_id",
-                (dataset_id, owner_id, owner_id, owner_id, dataset_id))
+    try:
+        # every id taken, the start id included, must be a dataset of this owner (defence in depth on top of the owner
+        # filters of the walk)
+        cur.execute(_LINEAGE + "SELECT b.dataset_id, b.total_budget, b.spent FROM _fd.fl_epsilon_budget b "
+                    "WHERE b.dataset_id IN (SELECT id FROM down UNION SELECT %s::bigint) AND EXISTS "
+                    "(SELECT 1 FROM _fd.metadata_tables m WHERE m.id = b.dataset_id AND m.owner_id = %s) "
+                    "ORDER BY b.dataset_id", (dataset_id, owner_id, owner_id, owner_id, dataset_id, owner_id))
+    except psycopg2.Error as exc:
+        # Fail closed: a budget table that cannot be read (for example a column of another type) is NOT "no budget".
+        _log.error("could not read the privacy budgets: %s (pgcode %s)", type(exc).__name__, getattr(exc, "pgcode", None))
+        raise GdprProblem(BUDGET_UNREADABLE) from None
     out = []
     for r in cur.fetchall():
         total, spent = float(r[1]), float(r[2])
@@ -218,12 +234,21 @@ def charge_budgets(cur, dataset_id, owner_id, amount):
     roll back, which undoes the charges already made. The comparison allows ``BUDGET_TOLERANCE`` for floating-point
     rounding of repeated additions. Budgets are taken in id order, so two requests cannot wait for each other.
     """
+    amount = float(amount)
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("the epsilon to charge must be a positive finite number")
+    budgets = lineage_budgets(cur, dataset_id, owner_id)
+    if not budgets:
+        return []
+    # A refusal must never leave the earlier charges behind, whatever the caller does next.
+    cur.execute("SAVEPOINT gdpr_charge")
     charged = []
-    for budget in lineage_budgets(cur, dataset_id, owner_id):
+    for budget in budgets:
         cur.execute("UPDATE _fd.fl_epsilon_budget SET spent = spent + %s, last_updated = NOW() "
                     "WHERE dataset_id = %s AND spent + %s <= total_budget + %s RETURNING spent",
-                    (float(amount), budget["dataset_id"], float(amount), BUDGET_TOLERANCE))
+                    (amount, budget["dataset_id"], amount, BUDGET_TOLERANCE))
         if cur.fetchone() is None:
+            cur.execute("ROLLBACK TO SAVEPOINT gdpr_charge")
             return None
         charged.append(budget["dataset_id"])
     return charged

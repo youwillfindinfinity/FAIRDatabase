@@ -20,6 +20,7 @@
     {% else %}
       <p class="mb-0" id="gd-budget">This dataset is not enrolled for federated learning, so nothing is charged to a privacy budget. Enrolling it sets a total ε that this page and the training then use up.</p>
     {% endif %}
+    <p class="mb-0"><small style="color:#111">ε spent on an original that has since been deleted is no longer counted against its copies.</small></p>
   </div>
   <form method="post" id="gd-noise-form" action="{{ url_for('gdpr_routes.noise', dataset_id=source.id) }}">{{ csrf_input() }}
     <div class="gd-panel">

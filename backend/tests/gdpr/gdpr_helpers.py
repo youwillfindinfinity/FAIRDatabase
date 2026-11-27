@@ -39,3 +39,48 @@ SOURCE = {"id": 7, "table_name": "t_p1", "main_table": "t", "description": "d", 
 SITES = ("St. Elara Hospital", "Ridgeway Medical Centre", "Harbourview Clinic", "Northgate Hospital")
 
 PATIENT_COL, HEADER, PATIENTS, ROWS = standardised("Harbourview Clinic")
+
+
+class BudgetCur:
+    """Answers the lineage and the atomic UPDATE with real float arithmetic: ``budgets = {dataset id: [total, spent]}``."""
+
+    def __init__(self, budgets, lineage=None):
+        self.budgets, self.lineage = budgets, lineage if lineage is not None else sorted(budgets)
+        self.sql, self.params, self.rows = [], [], []
+        self.saved = None
+        self.fail_lineage = None
+
+    def execute(self, sql, params=()):
+        text = " ".join(sql.split())
+        self.sql.append(text)
+        self.params.append(params)
+        if text.startswith("SELECT to_regclass"):
+            self.rows = [("_fd.fl_epsilon_budget",)]
+        elif text.startswith("SAVEPOINT"):
+            self.saved = {k: list(v) for k, v in self.budgets.items()}
+        elif text.startswith("ROLLBACK TO SAVEPOINT"):
+            for k, v in self.saved.items():
+                self.budgets[k][:] = v
+        elif text.startswith("WITH RECURSIVE"):
+            if self.fail_lineage:
+                raise self.fail_lineage
+            self.rows = [(i, self.budgets[i][0], self.budgets[i][1]) for i in self.lineage if i in self.budgets]
+        elif text.startswith("UPDATE _fd.fl_epsilon_budget"):
+            amount, ds, _, tolerance = params
+            total, spent = self.budgets[ds]
+            if spent + amount <= total + tolerance:
+                self.budgets[ds][1] = spent + amount
+                self.rows = [(self.budgets[ds][1],)]
+            else:
+                self.rows = []
+
+    def fetchone(self): return self.rows[0] if self.rows else None
+    def fetchall(self): return list(self.rows)
+
+
+class CtxCur:
+    """Wraps a stub cursor so it can be used in a ``with`` block like a real one."""
+
+    def __init__(self, cur): self.cur = cur
+    def __enter__(self): return self.cur
+    def __exit__(self, *a): return False

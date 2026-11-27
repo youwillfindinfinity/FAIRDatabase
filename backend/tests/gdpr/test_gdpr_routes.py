@@ -7,7 +7,9 @@ from plugins.pipeline_demo.catalogue import check_technical
 from plugins.pipeline_demo.story import load_stories, mission_matches
 from src.auth import decorators
 from src.privacy import gdpr_routes, gdpr_store as store
-from gdpr_helpers import HEADER, PATIENTS, ROWS, USER
+from gdpr_helpers import HEADER, PATIENTS, ROWS, USER, BudgetCur, CtxCur
+
+REAL_LINEAGE, REAL_CHARGE = store.lineage_budgets, store.charge_budgets    # before any fixture replaces them
 
 ALL_GET = ["/gdpr/", "/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/7/noise", "/gdpr/protected/7"]
 ALL_POST = ["/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/7/noise"]
@@ -516,3 +518,27 @@ def test_a_dataset_with_no_numeric_column_gets_the_noise_page_not_a_crash(ctx, m
         html = r.get_data(as_text=True)
         assert r.status_code in (200, 400) and "no numeric measurement column" in html and 'data-guide="gdpr-noise-diagram"' in html
         assert 'class="gd-noise"' not in html and "Traceback" not in html
+
+
+def test_the_noise_route_after_a_refusal_audits_and_commits_without_any_budget_changed(ctx, monkeypatch):
+    budgets = {3: [10.0, 1.0], 7: [1.0, 0.9]}
+    bcur = BudgetCur(budgets)
+    monkeypatch.setattr(store, "lineage_budgets", REAL_LINEAGE)
+    monkeypatch.setattr(store, "charge_budgets", REAL_CHARGE)
+    ctx.db.cursor = lambda: CtxCur(bcur)
+    r = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="2"))
+    assert r.status_code == 400 and ctx.db.commits == 1 and ctx.state["audit"][-1][2] == "refused"
+    assert budgets == {3: [10.0, 1.0], 7: [1.0, 0.9]}
+
+
+def test_an_unreadable_budget_table_refuses_the_noise_page_with_the_fixed_sentence(ctx, monkeypatch):
+    def unreadable(cur, ds, owner):
+        raise store.GdprProblem(store.BUDGET_UNREADABLE)
+    monkeypatch.setattr(store, "lineage_budgets", unreadable)
+    r = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="1"), follow_redirects=True)
+    assert store.BUDGET_UNREADABLE in r.get_data(as_text=True) and not ctx.state["noise"] and not ctx.state["charges"]
+
+
+def test_the_noise_page_says_that_epsilon_spent_on_a_deleted_original_is_no_longer_counted(ctx):
+    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    assert "spent on an original that has since been deleted is no longer counted against its copies" in html
