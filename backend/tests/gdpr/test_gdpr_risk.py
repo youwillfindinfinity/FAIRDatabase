@@ -99,3 +99,9 @@ def test_p29_gives_up_above_about_1500_classes_and_the_limit_counts_classes_not_
 def test_p29_numeric_sensitive_columns_are_read_as_numbers_and_text_ones_as_text():
     rows = [["a", "x", "1"], ["a", "y", "2"], ["b", "x", "3"], ["b", "y", "4"]]
     assert risk.p29(HEADER, rows, ["q"], ["n"]) is not None and risk.p29(HEADER, rows, ["q"], ["s"]) is not None
+
+
+def test_a_whitespace_only_cell_is_the_missing_class_and_surrounding_spaces_do_not_split_a_class():
+    r = risk.assess([["a"]] * 3 + [[" a "], [None], [""], ["  "], ["\t"]], [0])
+    assert r.classes == 2 and r.histogram == ((4, 8),)
+    assert r.k == 4 and r.rows == 8

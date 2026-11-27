@@ -542,3 +542,10 @@ def test_an_unreadable_budget_table_refuses_the_noise_page_with_the_fixed_senten
 def test_the_noise_page_says_that_epsilon_spent_on_a_deleted_original_is_no_longer_counted(ctx):
     html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
     assert "spent on an original that has since been deleted is no longer counted against its copies" in html
+
+
+def test_the_result_page_says_not_computed_for_a_missing_p29_and_never_shows_zero(ctx):
+    ctx.state["protection"] = {"source": 7, "plan": [], "dropped": [], "k_target": 5, "k_achieved": 7, "rows_in": 400,
+                               "rows_suppressed": 0, "classes": 40, "p29_before": None, "p29_after": None, "at": None}
+    html = ctx.get("/gdpr/protected/99").get_data(as_text=True)
+    assert "before not computed, after not computed" in html and "0.000" not in html

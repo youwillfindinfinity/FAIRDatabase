@@ -25,7 +25,7 @@ MAX_P29_CLASSES = 1_500       # above this many equivalence classes P(29) is not
 
 
 def _cell(value) -> str:
-    return "" if value is None else str(value)
+    return "" if value is None else str(value).strip()      # whitespace only is missing, like generalise.transform
 
 
 def class_key(row, indexes) -> tuple:

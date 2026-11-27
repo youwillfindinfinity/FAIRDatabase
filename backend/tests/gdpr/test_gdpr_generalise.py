@@ -172,3 +172,9 @@ def test_the_search_is_fast_enough_for_a_page_request(sites):
     t = time.time()
     g.suggest(cols, kinds, 5, 0.10)
     assert time.time() - t < 3
+
+
+def test_a_number_beyond_a_quadrillion_has_no_band_but_is_kept_exactly_at_level_zero():
+    from src.privacy import generalise as gen
+    assert gen.transform("number", 1, "1e16") == "" and gen.transform("number", 2, "-2e15") == "" and gen.transform("number", 1, "999999999999999") != ""
+    assert gen.transform("number", 0, "1e16") == "1e16"

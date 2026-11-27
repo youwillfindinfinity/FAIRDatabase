@@ -34,6 +34,7 @@ shared, only the released means.
 from __future__ import annotations
 
 import math
+import numbers
 import secrets
 from dataclasses import dataclass
 
@@ -116,17 +117,24 @@ def release_means(columns, epsilon, n, rng=None) -> list:
     """Noisy means over the public row count ``n``.
 
     ``columns`` maps a name to ``(values, lo, hi)``; ``values`` are the numbers found in the column (at most ``n``). The
-    ``n - len(values)`` rows without a usable number, and any non-finite value, count as the middle of the range."""
+    ``n - len(values)`` rows without a usable number, and any non-finite value, count as the middle of the range.
+
+    A column with no finite value at all is refused ("has no numbers"). That is a pre-check on the owner's own data,
+    made before anything is drawn; it is not part of the released output and says nothing about other datasets."""
     if not columns or len(columns) > MAX_COLUMNS:
         raise DPError(f"Choose between 1 and {MAX_COLUMNS} columns.")
     epsilon = parse_epsilon(epsilon)
-    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+    if not isinstance(n, numbers.Integral) or isinstance(n, bool) or n <= 0:
         raise DPError("There are no rows to release a mean of.")
+    n = int(n)
     share = epsilon / len(columns)
     out = []
     for name, (values, lo, hi) in columns.items():
         lo, hi = parse_bounds(lo, hi)
-        data = np.asarray(list(values), dtype=float)
+        try:
+            data = np.asarray(list(values), dtype=float)
+        except (TypeError, ValueError):
+            raise DPError("A chosen column has a value that is not a number.") from None
         if data.size > n:
             raise DPError("A chosen column has more values than the dataset has rows.")
         finite = data[np.isfinite(data)]

@@ -1,5 +1,6 @@
 """The Laplace release of means: sensitivity from public bounds, epsilon split, validation (no database)."""
 import math
+import random
 
 import numpy as np
 import pytest
@@ -132,3 +133,17 @@ def test_a_smaller_epsilon_means_more_noise_and_the_curve_says_how_much():
     assert dp.e_to_the(1) == pytest.approx(2.718281828) and dp.e_to_the(10) == pytest.approx(22026.4657, rel=1e-6)
     with pytest.raises(dp.DPError):
         dp.expected_error(0, 0, 1, 1)
+
+
+def test_a_non_numeric_value_is_a_dp_error_not_a_bare_value_error():
+    with pytest.raises(dp.DPError):
+        dp.release_means({"a": (["x", 1.0], 0, 10)}, 1.0, 5)
+
+
+def test_the_row_count_may_be_any_integer_type_but_not_a_bool():
+    import numpy as np
+    out = dp.release_means({"a": ([1.0, 2.0], 0, 10)}, 1.0, np.int64(5), rng=random.Random(1))
+    assert out[0].n == 5
+    for bad in (True, 5.0, 0, np.int64(0)):
+        with pytest.raises(dp.DPError):
+            dp.release_means({"a": ([1.0], 0, 10)}, 1.0, bad)

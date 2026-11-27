@@ -103,6 +103,8 @@ def transform(kind, level, value) -> str:
             return ""
         if level == 0:
             return text
+        if abs(x) > 1e15:                           # beyond what a float holds exactly: no honest band
+            return ""
         return _band(int(x // 1), (1, 5, 10)[level])
     return text
 
