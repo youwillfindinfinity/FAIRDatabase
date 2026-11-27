@@ -267,11 +267,25 @@ def test_bootstrap_generates_a_key_when_there_is_none_or_a_weak_one_and_keeps_a_
     assert KEY not in done.stdout and KEY not in done.stderr
 
 
-def test_bootstrap_keeps_a_quoted_good_key_without_its_quotes(tmp_path):
+def test_bootstrap_keeps_a_quoted_good_key_exactly_as_written(tmp_path):
     env = tmp_path / ".env"
     env.write_text('FAIRDB_PSEUDONYM_KEY="' + KEY + '"\r\n')
-    done = lib('pk_resolve "$1"; [[ "$FAIRDB_PSEUDONYM_KEY" == "$2" ]] && echo SAME', env, KEY)
+    done = lib('pk_resolve "$1"; [[ "$FAIRDB_PSEUDONYM_KEY" == "$2" ]] && echo SAME', env, '"' + KEY + '"')
     assert "kept" in done.stdout and "SAME" in done.stdout
+
+
+@pytest.mark.parametrize("special", [";", "'", "\\", "&", "|", "(", ")", "`", "#", " ", "$"])
+def test_a_kept_quoted_key_is_written_back_byte_identical_and_survives_the_shell(tmp_path, special):
+    body = "0123456789abcdefghij" + special + "KLMNOPQRSTUV"
+    value = "'" + body + "'" if special != "'" else '"' + body + '"'
+    env = tmp_path / ".env"
+    env.write_text("FAIRDB_PSEUDONYM_KEY=" + value + "\n")
+    out = tmp_path / "out.env"
+    done = lib('pk_resolve "$1"; printf "FAIRDB_PSEUDONYM_KEY=%s\\n" "$FAIRDB_PSEUDONYM_KEY" > "$2"', env, out)
+    assert "kept" in done.stdout and out.read_text() == "FAIRDB_PSEUDONYM_KEY=" + value + "\n"
+    shell = subprocess.run(["bash", "-c", 'set -a; . "$1"; printf %s "$FAIRDB_PSEUDONYM_KEY"', "x", str(out)],
+                           capture_output=True, text=True)
+    assert shell.stdout == body
 
 
 def test_a_new_env_file_is_private_and_an_existing_one_keeps_its_mode(tmp_path):
@@ -291,3 +305,29 @@ def test_bootstrap_writes_back_a_hand_set_value_that_needs_its_quotes_exactly_as
     env.write_text("FAIRDB_PSEUDONYM_KEY=" + value + "\r\n")
     done = lib('pk_resolve "$1"; [[ "$FAIRDB_PSEUDONYM_KEY" == "$2" ]] && echo SAME', env, value)
     assert "kept" in done.stdout and "SAME" in done.stdout
+
+
+def shimmed_run(env_file, tmp_path):
+    shim = tmp_path / "shim"
+    shim.mkdir(exist_ok=True)
+    for name in ("readlink", "realpath"):
+        (shim / name).write_text("#!/bin/sh\nexit 1\n")
+        (shim / name).chmod(0o755)
+    return subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True,
+                          env={**os.environ, "FAIRDB_ENV_FILE": str(env_file), "PATH": f"{shim}:{os.environ['PATH']}"})
+
+
+def test_without_readlink_or_realpath_a_plain_file_is_still_updated(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("A=1\n")
+    assert shimmed_run(env, tmp_path).returncode == 0 and len(key_of(env)) == 64
+
+
+def test_without_readlink_or_realpath_a_symlinked_env_is_refused_and_the_link_is_kept(tmp_path):
+    real = tmp_path / "real.env"
+    real.write_text("A=1\n")
+    link = tmp_path / ".env"
+    link.symlink_to(real)
+    done = shimmed_run(link, tmp_path)
+    assert done.returncode == 1 and "symbolic link" in done.stderr
+    assert link.is_symlink() and real.read_text() == "A=1\n"

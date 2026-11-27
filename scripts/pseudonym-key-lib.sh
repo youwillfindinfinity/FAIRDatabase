@@ -50,9 +50,9 @@ pk_resolve() {
     local v
     v="$(pk_read "$1")"
     if pk_is_good "$v"; then
-        FAIRDB_PSEUDONYM_KEY="$v"
-        # A hand-set value with #, a space or $ needs its quotes in the env file: write it back exactly as it was.
-        if [[ "$v" == *[\#\ \$]* ]]; then FAIRDB_PSEUDONYM_KEY="$(pk_read_raw "$1")"; fi
+        # Write a kept key back exactly as it was read (quotes included): run.sh sources the file in bash, where a bare
+        # ; ' \ & | ( ) or backtick would cut the value short and the application would silently fall back to SHA-256.
+        FAIRDB_PSEUDONYM_KEY="$(pk_read_raw "$1")"
         echo "  ${PK_NAME}: kept (value not shown)"
     else
         FAIRDB_PSEUDONYM_KEY="$(openssl rand -hex 32)"
