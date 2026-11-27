@@ -1,0 +1,10 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}GDPR{% endblock %}
+{% block content %}
+{% include "gdpr/_chrome.html" %}
+<div class="gd"><div class="gd-panel" role="alert">
+  <h1>GDPR</h1>
+  <p>{{ message }}</p>
+  <p><a href="/dashboard">Back to the dashboard</a></p>
+</div></div>
+{% endblock %}

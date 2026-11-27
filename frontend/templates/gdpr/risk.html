@@ -1,0 +1,48 @@
+{% extends "dashboard/layout.html" %}
+{% from "gdpr/_diagrams.html" import people, gd_scripts %}
+{% block title %}GDPR · Who is at risk{% endblock %}
+{% block content %}
+{% with step="risk" %}{% include "gdpr/_chrome.html" %}{% endwith %}
+<div class="gd">
+  <h1>Who is at risk?</h1>
+  <p>A combination of birth date, postcode and similar columns can single out one person even when names are gone.
+     Choose the columns that could be used to look someone up (quasi-identifiers). The check counts how many rows share each combination:
+     k is the size of the smallest group (Sweeney 2002). Nothing is changed.</p>
+  {% if errors %}<div class="gd-alert" role="alert"><strong>Nothing was measured.</strong><ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if protected_copy %}<div class="gd-note">This dataset is a protected copy; measuring it shows how well the protection holds.</div>{% endif %}
+  <form method="post" action="{{ url_for('gdpr_routes.risk', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="gd-panel" data-guide="gdpr-risk-form">
+      <fieldset>
+        <legend style="color:#111;font-size:1rem">Quasi-identifiers (at most {{ max_qi }})</legend>
+        {% for c in header %}{% if c not in classes.direct %}
+          <label style="display:block;font-weight:400"><input type="checkbox" name="qi" value="{{ c }}" {% if c in qi %}checked{% endif %}> {{ c }}
+            {% if c in classes.quasi %}<small>(looks like a quasi-identifier)</small>{% endif %}</label>
+        {% endif %}{% endfor %}
+        {% if classes.direct %}<p class="gd-note mb-0">Left out: {{ classes.direct|join(", ") }} identify people on their own and are removed from a protected copy.</p>{% endif %}
+      </fieldset>
+      <fieldset class="mt-2">
+        <legend style="color:#111;font-size:1rem">Sensitive column for the P(29) score (optional)</legend>
+        {% for c in header %}{% if c not in classes.direct %}
+          <label style="display:block;font-weight:400"><input type="checkbox" name="sensitive" value="{{ c }}" {% if c in sensitive %}checked{% endif %}> {{ c }}</label>
+        {% endif %}{% endfor %}
+      </fieldset>
+      <p class="mt-2"><label for="k">Smallest group size that is acceptable (k)</label>
+        <select id="k" name="k">{% for choice in k_choices %}<option value="{{ choice }}" {% if choice == k %}selected{% endif %}>{{ choice }}</option>{% endfor %}</select></p>
+    </div>
+    <button type="submit" class="btn btn-primary-custom" data-guide="gdpr-run-risk">Measure the risk</button>
+  </form>
+
+  {% if last %}
+  <div class="gd-panel" data-guide="gdpr-risk-diagram">
+    <h2 style="font-size:1.1rem">Latest measurement</h2>
+    <p>{{ last.rows }} rows in {{ last.classes }} groups. Smallest group k = <strong>{{ last.k }}</strong>.
+       Rows sharing their combination with fewer than {{ last.k_target }} others: <strong>{{ last.at_risk }}</strong> ({{ "%.0f"|format(100 * last.at_risk / last.rows) if last.rows else 0 }}%).
+       P(29): {% if last.p29 is none %}not computed (it needs a sensitive column with at least two values and at most 1,500 groups){% else %}<strong>{{ "%.3f"|format(last.p29) }}</strong>{% endif %}.</p>
+    {{ people("Re-identification risk", diagram, "Rows by group size") }}
+    <p class="gd-note mb-0">P(29) is the platform's combined score of k-anonymity, an entropy variant of l-diversity and t-closeness.
+       It is 0 as soon as one row is alone in its group, and a column whose values are all different (a measurement) makes the entropy part depend only on group size.</p>
+  </div>
+  {% endif %}
+</div>
+{{ gd_scripts() }}
+{% endblock %}

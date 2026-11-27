@@ -1,0 +1,124 @@
+{# Diagram 2: people as dots in an inline SVG. Okabe-Ito vermillion #D55E00 = a filled dot (their group is below k), blue #0072B2 = a ring (a group of k or more),
+   a grey cross = a removed row. Colour is never the only cue: the shapes differ and the legend counts every kind. The dots are drawn by the small script in
+   gd_scripts() from numbers only (data-* of the svg); without the script the legend and the table still carry every number. No row or value is ever in the page. #}
+{% macro people(title, v, label, id="") %}
+<figure class="gd-fig" style="margin:0 0 12px"{% if id %} id="{{ id }}"{% endif %}>
+  <figcaption style="color:#111;font-weight:600">{{ title }}</figcaption>
+  <svg class="gd-people" role="img" aria-label="{{ label }}: {{ v.at_risk }} of {{ v.rows }} rows are in a group smaller than {{ v.k_target }}{% if v.suppressed %}, {{ v.suppressed }} rows were removed{% endif %}"
+       data-per="{{ v.per }}" data-red="{{ v.red }}" data-blue="{{ v.blue }}" data-gone="{{ v.gone }}" width="100%" height="24" preserveAspectRatio="xMinYMin meet"
+       style="max-width:560px;background:#fff;border:1px solid #9aa3ad;border-radius:6px"></svg>
+  <p class="gd-legend mb-0">
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="#D55E00" stroke="#111"/></svg> filled: shares their combination with fewer than {{ v.k_target }} rows (<span data-f="at_risk">{{ v.at_risk }}</span>);
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="#fff" stroke="#0072B2" stroke-width="2"/></svg> ring: a group of {{ v.k_target }} or more (<span data-f="safe">{{ v.rows - v.at_risk }}</span>)
+    {% if v.suppressed or v.total != v.rows %}; <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3L11 11M11 3L3 11" stroke="#555" stroke-width="1.6"/></svg> cross: removed (<span data-f="suppressed">{{ v.suppressed }}</span>){% endif %}.
+    <span{% if v.per <= 1 %} hidden{% endif %} data-f-wrap="per">One mark stands for <span data-f="per">{{ v.per }}</span> rows.</span>
+    Smallest group (k): <strong data-f="k">{{ v.k }}</strong>; rows alone in their group: <span data-f="unique">{{ v.unique }}</span>.</p>
+  {% if v.histogram %}
+  <details><summary style="color:#111">The same as a table</summary>
+    <table><thead><tr><th>Group size</th><th>Rows in groups of that size</th><th></th></tr></thead><tbody>
+    {% for size, count in v.histogram[:12] %}<tr><td>{{ size }}</td><td>{{ count }}</td><td>{% if size < v.k_target %}below {{ v.k_target }}{% endif %}</td></tr>{% endfor %}
+    {% if v.histogram|length > 12 %}<tr><td colspan="3">and {{ v.histogram|length - 12 }} larger group sizes</td></tr>{% endif %}
+    </tbody></table>
+  </details>
+  {% endif %}
+</figure>
+{% endmacro %}
+
+{# Diagram 3: privacy loss (epsilon) against accuracy (expected absolute error of a noisy mean), inline SVG. Drawn in the browser from PUBLIC quantities only:
+   epsilon, the public bounds, the public row count N and the number of columns. params: n, lo, hi, columns, epsilon, fixed (true: the bounds and the
+   columns come from here, not from the form), unit (what the error is measured in), column (name of the example column, or ""). #}
+{% macro noise(p) %}
+<figure class="gd-fig" style="margin:0">
+  <figcaption style="color:#111;font-weight:600" data-f="title">{{ p.title }}</figcaption>
+  <svg class="gd-noise" role="img" aria-label="Expected error of the noisy mean for each epsilon" width="100%" height="260" viewBox="0 0 560 260" preserveAspectRatio="xMinYMin meet"
+       style="max-width:560px;background:#fff;border:1px solid #9aa3ad;border-radius:6px"
+       data-n="{{ p.n }}" data-lo="{{ p.lo }}" data-hi="{{ p.hi }}" data-columns="{{ p.columns }}" data-epsilon="{{ p.epsilon }}"
+       data-fixed="{{ 'yes' if p.fixed else '' }}" data-unit="{{ p.unit }}" data-form="{{ p.form }}"></svg>
+  <p class="gd-legend mb-0" data-f="text">Smaller ε means more noise and more privacy: one person's value can change the probability of any result by at most a factor of e<sup>ε</sup>
+     (about <span data-f="factor">{{ "%.4g"|format(p.factor) }}</span> at ε = <span data-f="eps">{{ "%g"|format(p.epsilon) }}</span>). The error is the expected absolute distance between the noisy and the true value
+     ({{ p.unit }}); with several columns ε is shared between them.</p>
+</figure>
+{% endmacro %}
+
+{% macro gd_scripts() %}
+<script>
+(function () {
+  if (window.GD) return;
+  var NS = "http://www.w3.org/2000/svg", RED = "#D55E00", BLUE = "#0072B2";
+  function el(name, attrs) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function clear(svg) { while (svg.firstChild) svg.removeChild(svg.firstChild); }
+  function num(x) { return String(Number(Number(x).toPrecision(3))); }          // 3 significant digits, no trailing zeros, no exponent for 1000
+  function drawPeople(svg) {
+    var red = +svg.getAttribute("data-red"), blue = +svg.getAttribute("data-blue"), gone = +svg.getAttribute("data-gone");
+    var cell = 12, cols = 46, total = red + blue + gone, rows = Math.max(1, Math.ceil(total / cols)), h = rows * cell + 4;
+    clear(svg);
+    svg.setAttribute("viewBox", "0 0 " + (cols * cell + 4) + " " + h);
+    svg.setAttribute("height", h);
+    for (var i = 0; i < total; i++) {
+      var cx = 2 + (i % cols) * cell + cell / 2, cy = 2 + Math.floor(i / cols) * cell + cell / 2;
+      if (i < red) svg.appendChild(el("circle", {cx: cx, cy: cy, r: 4.5, fill: RED, stroke: "#111", "stroke-width": 1}));
+      else if (i < red + blue) svg.appendChild(el("circle", {cx: cx, cy: cy, r: 4, fill: "#fff", stroke: BLUE, "stroke-width": 2}));
+      else svg.appendChild(el("path", {d: "M" + (cx - 4) + " " + (cy - 4) + "L" + (cx + 4) + " " + (cy + 4) + "M" + (cx + 4) + " " + (cy - 4) + "L" + (cx - 4) + " " + (cy + 4), stroke: "#555", "stroke-width": 1.6, fill: "none"}));
+    }
+  }
+  function updatePeople(fig, v) {
+    var svg = fig.querySelector("svg.gd-people");
+    ["red", "blue", "gone", "per"].forEach(function (k) { svg.setAttribute("data-" + k, v[k]); });
+    drawPeople(svg);
+    var f = {at_risk: v.at_risk, safe: v.rows - v.at_risk, suppressed: v.suppressed, per: v.per, k: v.k, unique: v.unique};
+    Array.prototype.forEach.call(fig.querySelectorAll("[data-f]"), function (n) { if (n.getAttribute("data-f") in f) n.textContent = f[n.getAttribute("data-f")]; });
+    var wrap = fig.querySelector("[data-f-wrap=per]"); if (wrap) wrap.hidden = v.per <= 1;
+    svg.setAttribute("aria-label", svg.getAttribute("aria-label").replace(/:.*$/, "") + ": " + v.at_risk + " of " + v.rows + " rows are in a group smaller than " + v.k_target + (v.suppressed ? ", " + v.suppressed + " rows were removed" : ""));
+  }
+  var EPS = [0.1, 0.2, 0.5, 1, 2, 3, 5, 7, 10];
+  function drawNoise(svg, p) {
+    clear(svg);
+    var fig = svg.parentNode;
+    var say = function (key, text) { var n = fig.querySelector("[data-f=" + key + "]"); if (n) n.textContent = text; };
+    if (!(p.n > 0) || !isFinite(p.lo) || !isFinite(p.hi) || !(p.lo < p.hi) || !(p.columns >= 1)) {
+      var t = el("text", {x: 8, y: 24, fill: "#111", "font-size": 13}); t.textContent = "Enter a lower and an upper bound (lower below upper) and choose a column.";
+      svg.appendChild(t); return;
+    }
+    var spread = p.hi - p.lo, err = function (e) { return spread / (p.n * (e / p.columns)); };
+    var rows = EPS.map(function (e) { return {e: e, v: err(e), mine: false}; }), worst = rows[0].v;
+    rows.push({e: p.epsilon, v: err(p.epsilon), mine: true});
+    var rowH = 24, left = 92, right = 100, width = 560, barW = width - left - right;
+    svg.setAttribute("height", rows.length * rowH + 8);
+    svg.setAttribute("viewBox", "0 0 " + width + " " + (rows.length * rowH + 8));
+    rows.forEach(function (r, i) {
+      var y = 6 + i * rowH, w = Math.max(2, Math.min(1, r.v / worst) * barW);
+      var lab = el("text", {x: 6, y: y + 14, fill: "#111", "font-size": 12, "font-weight": r.mine ? 700 : 400}); lab.textContent = "ε = " + num(r.e) + (r.mine ? " (yours)" : ""); svg.appendChild(lab);
+      svg.appendChild(el("rect", {x: left, y: y + 2, width: w, height: 14, fill: r.mine ? RED : BLUE, stroke: "#111", "stroke-width": r.mine ? 2 : 0.5}));
+      var val = el("text", {x: left + w + 6, y: y + 14, fill: "#111", "font-size": 12, "font-weight": r.mine ? 700 : 400}); val.textContent = num(r.v); svg.appendChild(val);
+    });
+    say("factor", num(Math.exp(p.epsilon))); say("eps", num(p.epsilon));
+  }
+  function bindNoise(svg, form) {
+    var read = function () {
+      var p = {n: +svg.getAttribute("data-n"), columns: +svg.getAttribute("data-columns"), epsilon: +svg.getAttribute("data-epsilon"),
+               lo: +svg.getAttribute("data-lo"), hi: +svg.getAttribute("data-hi")};
+      var slider = form && form.querySelector("#epsilon"); if (slider) p.epsilon = +slider.value;
+      if (!svg.getAttribute("data-fixed") && form) {
+        var chosen = Array.prototype.filter.call(form.querySelectorAll("input[name=col]"), function (c) { return c.checked; });
+        p.columns = chosen.length;
+        if (chosen.length) {
+          var name = chosen[0].value, lo = form.querySelector("[name='lo__" + name + "']"), hi = form.querySelector("[name='hi__" + name + "']");
+          p.lo = lo ? parseFloat(String(lo.value).replace(",", ".")) : NaN; p.hi = hi ? parseFloat(String(hi.value).replace(",", ".")) : NaN;
+          var title = svg.parentNode.querySelector("[data-f=title]");
+          if (title) title.textContent = "Privacy against accuracy for the mean of " + name + " (" + p.n + " rows, bounds " + num(p.hi - p.lo) + " wide)";
+        }
+      }
+      return p;
+    };
+    var go = function () { drawNoise(svg, read()); };
+    if (form) form.addEventListener("input", go); 
+    go();
+  }
+  window.GD = {drawPeople: drawPeople, updatePeople: updatePeople, drawNoise: drawNoise, bindNoise: bindNoise};
+  document.addEventListener("DOMContentLoaded", function () {
+    Array.prototype.forEach.call(document.querySelectorAll("svg.gd-people"), drawPeople);
+    Array.prototype.forEach.call(document.querySelectorAll("svg.gd-noise"), function (svg) { bindNoise(svg, document.getElementById(svg.getAttribute("data-form") || "") || svg.closest("form")); });
+  });
+})();
+</script>
+{% endmacro %}
