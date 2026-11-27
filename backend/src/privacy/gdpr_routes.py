@@ -29,6 +29,10 @@ UNAVAILABLE = "GDPR protection is not set up on this database yet; ask an admin.
 TRY_AGAIN = "Something went wrong. Please try again; if it keeps happening, ask an admin."
 NO_ROWS = "This dataset has no rows to protect or release."
 TOO_BIG = "This dataset is too large to protect here (at most 20,000 rows)."
+NOISE_FAILED = ("The noisy means could not be made from these choices (a chosen column has no numbers, or the columns or "
+                "bounds are not usable). Nothing was released and no privacy budget was used.")
+BUDGET_REFUSED = ("This release does not fit in the remaining privacy budget of every dataset in this chain; choose a "
+                  "smaller epsilon. Nothing was released.")
 K_CHOICES = (2, 3, 5, 10, 20)
 SUPPRESS_CHOICES = (0, 5, 10, 20, 35)       # percent of the rows that may be removed
 DEFAULT_K = 5
@@ -387,3 +391,121 @@ def protected(dataset_id):
         return _page("gdpr/protected.html", source=source, found=found, after=after,
                      view=risk_module.people_view(after, suppressed=found["rows_suppressed"]), levels=generalise.LEVEL_TEXT)
     return _guard(dataset_id, show)
+
+
+# ---- 3. noise ---------------------------------------------------------------------------------------------------
+
+def _numeric_columns(header, rows, classes, patient_col):
+    """Columns whose non-empty values are all numbers, that are not identifiers; with the platform's plausible range."""
+    pos = {c: i for i, c in enumerate(header)}
+    out = []
+    for c in header:
+        if c == patient_col or c in classes["direct"] or c in classes["quasi"]:
+            continue
+        values = [r[pos[c]] for r in rows if r[pos[c]] != ""]
+        try:
+            numbers = [float(v.replace(",", ".")) for v in values]
+        except ValueError:
+            continue
+        if len(numbers) < 2:
+            continue
+        concept = concept_dictionary.get(c)
+        lo = hi = ""
+        if concept is not None and isinstance(concept.min, (int, float)) and isinstance(concept.max, (int, float)):
+            lo, hi = f"{concept.min:g}", f"{concept.max:g}"
+        out.append({"name": c, "n": len(numbers), "lo": lo, "hi": hi})
+    return out
+
+
+def _noise_diagram(n_rows, columns, chosen, bounds, epsilon):
+    """Diagram 3's starting numbers: public quantities only (the row count, the public bounds, epsilon)."""
+    first = chosen[0] if chosen else (columns[0]["name"] if columns else "")
+    lo, hi = bounds.get(first, ("", ""))
+    try:
+        lo, hi = dp.parse_bounds(lo, hi)
+        title = f"Privacy against accuracy for the mean of {first} ({n_rows} rows, bounds {hi - lo:g} wide)"
+    except dp.DPError:
+        lo = hi = ""
+        title = f"Privacy against accuracy for the mean of {first}"
+    return dict(title=title, n=n_rows, lo=lo, hi=hi, columns=max(len(chosen), 1), epsilon=epsilon,
+                factor=dp.e_to_the(epsilon), fixed=False, unit="in the units of the column", form="gd-noise-form")
+
+
+def _noise(cur, source):
+    patient_col, header, _, rows = store.read(cur, source, g.user)
+    if not rows:
+        raise store.GdprProblem(NO_ROWS)
+    n_rows = len(rows)
+    classes = classify(header, rows)
+    columns = _numeric_columns(header, rows, classes, patient_col)
+    budgets = store.lineage_budgets(cur, source["id"], g.user)
+    chosen, bounds, errors, results, charged_to = [], {}, [], None, []
+    epsilon = 1.0
+    action = request.form.get("action") if request.method == "POST" else None
+    if request.method == "POST":
+        try:
+            epsilon = dp.parse_epsilon(request.form.get("epsilon"))
+        except dp.DPError as exc:
+            errors.append(str(exc))
+        names = {c["name"] for c in columns}
+        chosen = [c for c in dict.fromkeys(request.form.getlist("col")) if c in names][:dp.MAX_COLUMNS]
+        for c in chosen:
+            bounds[c] = (request.form.get(f"lo__{c}", ""), request.form.get(f"hi__{c}", ""))
+        if not chosen:
+            errors.append("Choose at least one column.")
+    else:
+        chosen = [c["name"] for c in columns[:2]]
+        bounds = {c["name"]: (c["lo"], c["hi"]) for c in columns}
+    for c in columns:
+        c["lo"], c["hi"] = bounds.get(c["name"], (c["lo"], c["hi"]))
+    pos = {c: i for i, c in enumerate(header)}
+    data = {}
+    for c in chosen:
+        try:
+            lo, hi = dp.parse_bounds(*bounds[c])
+        except dp.DPError:
+            if request.method == "POST":
+                errors.append("Every chosen column needs a lower and an upper bound (numbers, lower below upper).")
+                break
+            continue
+        data[c] = ([float(r[pos[c]].replace(",", ".")) for r in rows if r[pos[c]] != ""], lo, hi)
+    diagram = _noise_diagram(n_rows, columns, chosen, bounds, epsilon) if columns else None
+    if action == "apply" and not errors and data:
+        released = None
+        try:
+            released = dp.release_means(data, epsilon, n_rows)
+        except dp.DPError:                      # after the checks above: its own sentence, not the generic failure
+            errors.append(NOISE_FAILED)
+        if released is not None:
+            charged_to = store.charge_budgets(cur, source["id"], g.user, epsilon) if budgets else []
+            if charged_to is None:
+                _rollback()                    # undoes the charges already made on the earlier budgets of the chain
+                charged_to = []
+                audit.record("gdpr_noise", actor=g.user, action="refused",
+                             after={"dataset_id": source["id"], "epsilon": epsilon, "columns": len(released),
+                                    "n": n_rows, "budgets": len(budgets)})
+                g.db.commit()
+                errors.append(BUDGET_REFUSED)
+            else:
+                store.save_noise_run(cur, source["id"], g.user, epsilon, len(released), bool(charged_to))
+                audit.record("gdpr_noise", actor=g.user, action="create",
+                             after={"dataset_id": source["id"], "epsilon": epsilon, "columns": len(released),
+                                    "charged": bool(charged_to), "budgets_charged": len(charged_to), "n": n_rows})
+                g.db.commit()
+                _emit("gdpr.noise_applied",
+                      f"You released noisy means of {len(released)} columns with epsilon {epsilon:g}"
+                      f"{' (taken from the privacy budget)' if charged_to else ''}.",
+                      {"dataset_id": source["id"], "epsilon": float(epsilon),
+                       "epsilon_per_column": float(epsilon / len(released)), "columns": len(released), "n": n_rows})
+                results = released
+                budgets = store.lineage_budgets(cur, source["id"], g.user)
+    status = 400 if errors and request.method == "POST" else 200
+    return _page("gdpr/noise.html", status, source=source, columns=columns, chosen=chosen, epsilon=epsilon, errors=errors,
+                 results=results, diagram=diagram, budgets=budgets, charged_to=charged_to, eps_min=dp.EPSILON_MIN,
+                 eps_max=dp.EPSILON_MAX, max_columns=dp.MAX_COLUMNS)
+
+
+@routes.route("/<int:dataset_id>/noise", methods=["GET", "POST"])
+@login_required(*ROLES)
+def noise(dataset_id):
+    return _guard(dataset_id, _noise)

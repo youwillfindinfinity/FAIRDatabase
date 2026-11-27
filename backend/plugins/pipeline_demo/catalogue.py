@@ -78,7 +78,7 @@ EVENTS = {
     },
     "gdpr.noise_applied": {
         "pillar": "gdpr",
-        "fields": {"dataset_id": int, "epsilon": float},
+        "fields": {"dataset_id": int, "epsilon": float, "epsilon_per_column": float, "columns": int, "n": int},
         "data_fields": [],
     },
     "fl.training_finished": {

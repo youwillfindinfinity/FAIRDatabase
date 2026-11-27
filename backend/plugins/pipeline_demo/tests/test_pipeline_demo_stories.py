@@ -93,7 +93,8 @@ def test_check_technical_accepts_a_correct_payload():
 
     assert check_technical("fl.training_finished", GOOD_TRAINING) == []
     assert check_technical("feedback.submitted", {}) == []
-    assert check_technical("gdpr.noise_applied", {"dataset_id": 1, "epsilon": 1}) == []
+    assert check_technical("gdpr.noise_applied", {"dataset_id": 1, "epsilon": 1, "epsilon_per_column": 0.5, "columns": 2, "n": 400}) == []
+    assert check_technical("gdpr.noise_applied", {"dataset_id": 1, "epsilon": 1}) != []         # the three new counts are required
 
 
 def test_check_technical_reports_each_problem_kind():

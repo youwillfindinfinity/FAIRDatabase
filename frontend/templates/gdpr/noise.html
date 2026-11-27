@@ -1,0 +1,67 @@
+{% extends "dashboard/layout.html" %}
+{% from "gdpr/_diagrams.html" import noise as noise_diagram, gd_scripts %}
+{% block title %}GDPR · Noise{% endblock %}
+{% block content %}
+{% with step="noise" %}{% include "gdpr/_chrome.html" %}{% endwith %}
+<div class="gd">
+  <h1>Add noise with differential privacy</h1>
+  <p>Release the <strong>mean</strong> of chosen columns with Laplace noise (Dwork and Roth 2014). ε is the privacy loss: the smaller it is, the more noise and the more privacy.
+     The noise depends on how wide the <strong>public</strong> bounds are and on the number of rows, not on your data: choose the bounds without looking at the data (the platform proposes the plausible range of the standard term);
+     values outside them are clipped. Empty cells count as the middle of the range, so the number of rows stays public. When several columns are chosen, ε is shared between them, so the whole release costs ε.</p>
+  <p class="gd-note">The guarantee is for <strong>replace-one</strong> neighbouring datasets with a <strong>public</strong> number of rows: two datasets of the same size that differ in one person's row.
+     Dwork and Roth state their definitions for adding or removing a row; this is a different relation, and it does not cover the number of rows itself.</p>
+  {% if errors %}<div class="gd-alert" role="alert"><strong>Nothing was released.</strong><ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="gd-panel">
+    {% if budgets %}
+      <p class="mb-0" id="gd-budget">{% if budgets|length == 1 %}This dataset is{% else %}This dataset, its earlier or later versions (same people) are{% endif %} enrolled for federated learning. A release is charged to
+         <strong>every</strong> privacy budget in the chain, and refused if it does not fit in any one of them:</p>
+      <ul class="mb-0">{% for b in budgets %}<li>dataset {{ b.dataset_id }}{% if b.dataset_id == source.id %} (this one){% endif %}: total <strong>{{ "%g"|format(b.total) }}</strong>, spent
+         <strong>{{ "%.3g"|format(b.spent) }}</strong>, remaining <strong>{{ "%.3g"|format(b.remaining) }}</strong></li>{% endfor %}</ul>
+    {% else %}
+      <p class="mb-0" id="gd-budget">This dataset is not enrolled for federated learning, so nothing is charged to a privacy budget. Enrolling it sets a total ε that this page and the training then use up.</p>
+    {% endif %}
+  </div>
+  <form method="post" id="gd-noise-form" action="{{ url_for('gdpr_routes.noise', dataset_id=source.id) }}">{{ csrf_input() }}
+    <div class="gd-panel">
+      <label for="epsilon">ε (privacy loss): <output id="eps-out" for="epsilon">{{ "%g"|format(epsilon) }}</output></label><br>
+      <input type="range" id="epsilon" name="epsilon" min="{{ eps_min }}" max="{{ eps_max }}" step="0.1" value="{{ epsilon }}" data-guide="gdpr-epsilon"
+             oninput="document.getElementById('eps-out').textContent = this.value">
+      <small style="color:#111">{{ eps_min }} (strong privacy, noisy) to {{ eps_max }} (weak privacy, accurate)</small>
+    </div>
+    <div class="gd-panel" data-guide="gdpr-columns">
+      <h2 style="font-size:1.1rem">Columns (at most {{ max_columns }})</h2>
+      {% if columns %}
+      <table>
+        <thead><tr><th></th><th>Column</th><th>Values</th><th>Public lower bound</th><th>Public upper bound</th></tr></thead>
+        <tbody>
+        {% for c in columns %}
+          <tr><td><input type="checkbox" name="col" value="{{ c.name }}" aria-label="Release the mean of {{ c.name }}" {% if c.name in chosen %}checked{% endif %}></td>
+            <td><code style="color:#111">{{ c.name }}</code></td><td>{{ c.n }}</td>
+            <td><input type="text" name="lo__{{ c.name }}" value="{{ c.lo }}" size="8" aria-label="Lower bound of {{ c.name }}"></td>
+            <td><input type="text" name="hi__{{ c.name }}" value="{{ c.hi }}" size="8" aria-label="Upper bound of {{ c.name }}"></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="mb-0">This dataset has no numeric measurement column to release a mean of.</p>{% endif %}
+    </div>
+    {% if columns %}
+    <button type="submit" name="action" value="chart" class="btn btn-secondary-custom" data-guide="gdpr-update">Update the chart</button>
+    <button type="submit" name="action" value="apply" class="btn btn-primary-custom" data-guide="gdpr-apply">Release the noisy means</button>
+    {% endif %}
+  </form>
+  <div class="gd-panel mt-3" data-guide="gdpr-noise-diagram">{% if diagram %}{{ noise_diagram(diagram) }}{% else %}<p class="mb-0">The diagram appears here once the dataset has a numeric measurement column.</p>{% endif %}</div>
+  {% if results %}
+  <div class="gd-panel" id="gd-results">
+    <h2 style="font-size:1.1rem">Released means (ε = {{ "%g"|format(epsilon) }})</h2>
+    {% if charged_to %}<p id="gd-charged">Charged to the privacy budget of dataset {% for i in charged_to %}{{ i }}{% if not loop.last %}, {% endif %}{% endfor %} (ε = {{ "%g"|format(epsilon) }} each).</p>{% endif %}
+    <table>
+      <thead><tr><th>Column</th><th>Rows</th><th>Empty cells (as the middle)</th><th>True mean (yours only)</th><th>Noisy mean</th><th>Noise scale</th><th>Values clipped</th></tr></thead>
+      <tbody>{% for r in results %}<tr><td><code style="color:#111">{{ r.column }}</code></td><td>{{ r.n }}</td><td>{{ r.imputed }}</td><td>{{ "%.4g"|format(r.true_mean) }}</td><td><strong>{{ "%.4g"|format(r.noisy_mean) }}</strong></td><td>{{ "%.3g"|format(r.scale) }}</td><td>{{ r.clipped }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="gd-note mb-0">Only the noisy means may leave this page. Pressing the button again is a new release and costs ε again. This textbook Laplace noise on floating-point numbers is not safe against attacks on the last bits of the result (Mironov 2012), even though the noise is drawn from the operating-system random source.</p>
+  </div>
+  {% endif %}
+  <p class="mt-3"><a href="{{ url_for('gdpr_routes.index') }}">Back to the list</a></p>
+</div>
+{{ gd_scripts() }}
+{% endblock %}

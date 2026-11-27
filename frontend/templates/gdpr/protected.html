@@ -22,7 +22,8 @@
     <p class="gd-note">Every group of quasi-identifier values is shared by at least {{ found.k_achieved }} rows. Measurement columns were not changed, so this does not protect against someone who already knows a person's measurements.</p>
     <p class="gd-note" id="gd-pseudonymised">This copy is still pseudonymised personal data under the GDPR, not anonymous: the patient key is kept so that the copy can still be linked to the other versions of the dataset.</p>
   </div>
-  <a href="{{ url_for('gdpr_routes.index') }}">Back to the list</a>
+  <a href="{{ url_for('gdpr_routes.noise', dataset_id=source.id) }}" data-guide="gdpr-to-noise">Try noise with differential privacy →</a>
+  &nbsp; <a href="{{ url_for('gdpr_routes.index') }}">Back to the list</a>
 </div>
 {{ gd_scripts() }}
 {% endblock %}

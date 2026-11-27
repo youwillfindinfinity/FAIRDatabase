@@ -1,4 +1,4 @@
-"""The GDPR pages with stubs and the real PFAS data (no database): access, risk, protect and the protected result (the noise step is added next)."""
+"""The GDPR pages with stubs and the real PFAS data (no database): access, risk, protect, protected, noise, events, audit."""
 import re
 
 import pytest
@@ -9,8 +9,8 @@ from src.auth import decorators
 from src.privacy import gdpr_routes, gdpr_store as store
 from gdpr_helpers import HEADER, PATIENTS, ROWS, USER
 
-ALL_GET = ["/gdpr/", "/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/protected/7"]
-ALL_POST = ["/gdpr/7/risk", "/gdpr/7/protect"]
+ALL_GET = ["/gdpr/", "/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/7/noise", "/gdpr/protected/7"]
+ALL_POST = ["/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/7/noise"]
 QI = ["birth_date", "postcode", "delivery_date"]
 STORY = load_stories()["pfas"]
 
@@ -49,7 +49,7 @@ def test_admin_curator_and_tester_may_use_it(ctx, monkeypatch, role):
 def test_someone_elses_dataset_is_a_404_even_for_an_admin_on_every_route_and_nothing_is_written(ctx, monkeypatch):
     monkeypatch.setattr(decorators, "_load_role", lambda uid: "admin")
     monkeypatch.setattr(store, "own_dataset", lambda cur, ds, user: None)
-    for path in ("/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/protected/7"):
+    for path in ("/gdpr/7/risk", "/gdpr/7/protect", "/gdpr/7/noise", "/gdpr/protected/7"):
         assert ctx.get(path).status_code == 404
     for path in ALL_POST:
         assert ctx.post(path, data=risk_form(action="create")).status_code == 404
@@ -269,9 +269,78 @@ def test_the_result_page_shows_the_plan_and_what_was_dropped(ctx):
                                "rows_suppressed": 4, "classes": 40, "p29_before": 0.0, "p29_after": 0.61, "at": None}
     html = ctx.get("/gdpr/protected/99").get_data(as_text=True)
     assert "5-year band" in html and "removed (identifies people on its own)" in html and "<strong>7</strong>" in html
-    assert 'data-guide="gdpr-result"' in html
+    assert 'data-guide="gdpr-to-noise"' in html and 'data-guide="gdpr-result"' in html
     ctx.state["protection"] = None
     assert ctx.get("/gdpr/protected/99").status_code == 404
+
+
+# ---- step 3: noise ---------------------------------------------------------------------------------------------
+
+def noise_form(**kw):
+    data = {"epsilon": "1", "col": ["bmi", "pfoa"], "lo__bmi": "10", "hi__bmi": "80", "lo__pfoa": "0", "hi__pfoa": "50",
+            "action": "apply"}
+    data.update(kw)
+    return data
+
+
+def test_the_noise_page_has_the_slider_the_columns_with_public_bounds_and_the_diagram(ctx):
+    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    assert 'type="range"' in html and 'min="0.1"' in html and 'max="10.0"' in html and 'data-guide="gdpr-epsilon"' in html
+    assert 'data-guide="gdpr-columns"' in html and 'name="lo__bmi"' in html and 'value="10"' in html and 'value="80"' in html
+    assert "not enrolled" in html and 'data-guide="gdpr-noise-diagram"' in html and "(yours)" in html
+    assert "person_name" not in html and 'value="birth_date"' not in html          # identifiers are not offered
+
+
+def test_the_chart_button_redraws_without_releasing_or_recording_anything(ctx, events):
+    r = ctx.post("/gdpr/7/noise", data=noise_form(action="chart", epsilon="0.5"))
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "(yours)" in html and "gd-results" not in html
+    assert not ctx.state["noise"] and not events and ctx.db.commits == 0
+
+
+def test_releasing_noisy_means_records_audits_commits_then_emits(ctx, events):
+    r = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="2"))
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and 'id="gd-results"' in html and "Noisy mean" in html
+    assert ctx.state["noise"] == [(7, 2.0, 2, False)] and ctx.db.commits == 1 and not ctx.state["charges"]
+    ev = next(e for e in events if e.event == "gdpr.noise_applied")
+    assert ev.technical == {"dataset_id": 7, "epsilon": 2.0, "epsilon_per_column": 1.0, "columns": 2, "n": 400}
+    assert type(ev.technical["epsilon"]) is float and type(ev.technical["epsilon_per_column"]) is float
+    assert check_technical(ev.event, ev.technical) == [] and mission_matches(STORY.mission("play-epsilon"), ev.event, ev.technical)
+    resource, actor, action, after = ctx.state["audit"][0]
+    assert (resource, actor, action) == ("gdpr_noise", USER, "create") and after == {
+        "dataset_id": 7, "epsilon": 2.0, "columns": 2, "charged": False, "budgets_charged": 0, "n": 400}
+
+
+def test_an_enrolled_dataset_is_charged_atomically_and_refused_when_it_does_not_fit(ctx, events):
+    ctx.state["budget"] = {"total": 3.0, "spent": 0.0, "remaining": 3.0}
+    assert "remaining" in ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    ok = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="2"))
+    assert ok.status_code == 200 and ctx.state["charges"] == [2.0] and ctx.state["noise"][0][3] is True
+    events.clear()
+    refused = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="2"))
+    assert refused.status_code == 400 and "does not fit" in refused.get_data(as_text=True)
+    assert len(ctx.state["noise"]) == 1 and not events and ctx.state["charges"] == [2.0]
+    assert ctx.db.rollbacks >= 1
+
+
+@pytest.mark.parametrize("override, fragment", [
+    ({"epsilon": "0"}, "Epsilon must be a number between 0.1 and 10"),
+    ({"epsilon": "11"}, "Epsilon must be a number"), ({"epsilon": "nan"}, "Epsilon must be a number"),
+    ({"epsilon": ""}, "Epsilon must be a number"),
+    ({"col": []}, "at least one column"),
+    ({"hi__bmi": "5"}, "lower and an upper bound"), ({"lo__bmi": "x"}, "lower and an upper bound"),
+    ({"hi__bmi": "inf"}, "lower and an upper bound"),
+])
+def test_bad_input_releases_nothing_and_says_why_in_a_fixed_sentence(ctx, events, override, fragment):
+    r = ctx.post("/gdpr/7/noise", data=noise_form(**override))
+    assert r.status_code == 400 and fragment in r.get_data(as_text=True)
+    assert not ctx.state["noise"] and not events and ctx.db.commits == 0
+
+
+def test_columns_that_are_not_offered_cannot_be_released(ctx):
+    r = ctx.post("/gdpr/7/noise", data=noise_form(col=["person_name", "birth_date", "pat_no"]))
+    assert r.status_code == 400 and not ctx.state["noise"]
 
 
 # ---- the live picture (diagram 2) and the counts-only preview ----------------------------------------------------------
@@ -388,3 +457,62 @@ def test_the_protected_page_says_the_copy_is_still_pseudonymised_personal_data_a
     html = ctx.get("/gdpr/protected/99").get_data(as_text=True)
     assert "still pseudonymised personal data under the GDPR, not anonymous" in html and "patient key is kept" in html
     assert re.search(r'data-gone="36"', html) and "cross: removed" in html
+
+
+# ---- the noise page: public N, the budgets of the chain, refusals ----------------------------------------------------
+
+def test_the_noise_page_always_draws_the_diagram_from_public_numbers_and_states_the_guarantee(ctx):
+    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    svg = re.search(r'<svg class="gd-noise"[^>]*>', html).group(0)
+    assert 'data-n="400"' in svg and 'data-columns="2"' in svg and 'data-epsilon="1.0"' in svg
+    lo, hi = (float(re.search(rf'data-{k}="([-\d.]+)"', svg).group(1)) for k in ("lo", "hi"))
+    assert lo < hi                                                               # the proposed public bounds of the first column
+    assert 'data-form="gd-noise-form"' in svg and 'id="gd-noise-form"' in html and "window.GD" in html
+    assert "Empty cells count as the middle of the range, so the number of rows stays public." in html
+    assert "replace-one" in html and "public</strong> number of rows" in html and "adding or removing a row" in html
+
+
+def test_the_noise_page_lists_every_budget_in_the_chain_and_a_release_names_what_it_charged(ctx):
+    ctx.state["budget"] = {"total": 3.0, "spent": 0.0, "remaining": 3.0}
+    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    assert "<strong>every</strong> privacy budget in the chain" in html and "dataset 7 (this one)" in html
+    ok = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="1")).get_data(as_text=True)
+    assert 'id="gd-charged"' in ok and "privacy budget of dataset 7" in ok
+
+
+def test_a_refused_charge_is_audited_with_counts_only_and_rolled_back(ctx, events):
+    ctx.state["budget"] = {"total": 1.0, "spent": 0.0, "remaining": 1.0}
+    r = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="2"))
+    assert r.status_code == 400 and gdpr_routes.BUDGET_REFUSED in r.get_data(as_text=True).replace("&#39;", "'")
+    assert not ctx.state["noise"] and not ctx.state["charges"] and not events and ctx.db.rollbacks == 1 and ctx.db.commits == 1
+    resource, actor, action, after = ctx.state["audit"][-1]
+    assert (resource, actor, action) == ("gdpr_noise", USER, "refused")
+    assert after == {"dataset_id": 7, "epsilon": 2.0, "columns": 2, "n": 400, "budgets": 1}
+
+
+def test_a_release_that_fails_after_the_checks_has_its_own_sentence_and_spends_nothing(ctx, events, monkeypatch):
+    def refuse(*a, **k):
+        raise gdpr_routes.dp.DPError("internal wording that is not shown")
+    monkeypatch.setattr(gdpr_routes.dp, "release_means", refuse)
+    ctx.state["budget"] = {"total": 3.0, "spent": 0.0, "remaining": 3.0}
+    r = ctx.post("/gdpr/7/noise", data=noise_form(epsilon="1"))
+    html = r.get_data(as_text=True)
+    assert r.status_code == 400 and "could not be made from these choices" in html and "internal wording" not in html
+    assert gdpr_routes.TRY_AGAIN not in html and not ctx.state["charges"] and not ctx.state["noise"] and not events
+    assert ctx.db.commits == 0
+
+
+def test_an_empty_dataset_has_no_rows_to_release_a_mean_of(ctx, monkeypatch):
+    monkeypatch.setattr(store, "read", lambda cur, source, user: ("pat_no", HEADER, [], []))
+    text = ctx.get("/gdpr/7/noise", follow_redirects=True).get_data(as_text=True)
+    assert "has no rows" in text and "too large" not in text
+
+
+def test_a_dataset_with_no_numeric_column_gets_the_noise_page_not_a_crash(ctx, monkeypatch):
+    header = ["pat_no", "city", "note"]
+    rows = [["a", "Utrecht", "x"], ["b", "Delft", "y"], ["c", "Leiden", "z"]]
+    monkeypatch.setattr(store, "read", lambda cur, source, user: ("pat_no", header, ["k1", "k2", "k3"], rows))
+    for r in (ctx.get("/gdpr/7/noise"), ctx.post("/gdpr/7/noise", data=noise_form(col=["city"], action="chart"))):
+        html = r.get_data(as_text=True)
+        assert r.status_code in (200, 400) and "no numeric measurement column" in html and 'data-guide="gdpr-noise-diagram"' in html
+        assert 'class="gd-noise"' not in html and "Traceback" not in html
