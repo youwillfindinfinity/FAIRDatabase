@@ -183,3 +183,11 @@ def test_the_compose_file_passes_the_key_to_the_flask_container_and_keeps_its_wi
     raw = (SCRIPT.parents[1] / "backend" / "docker-compose.yml").read_bytes()
     assert b"FAIRDB_PSEUDONYM_KEY: ${FAIRDB_PSEUDONYM_KEY:-}" in raw
     assert raw.count(b"\r\n") == raw.count(b"\n") and b"\n" not in raw.replace(b"\r\n", b"")
+
+
+def test_a_non_ascii_stored_value_is_no_match_and_raises_nothing(monkeypatch):
+    from src.privacy.pseudonym_example import stored_example
+    env = {pseudonym.ENV_NAME: KEY}
+    assert pseudonym.matches("a", "pät-ient-é", env) is None and pseudonym.matches("a", "pät-ient-é") is None
+    monkeypatch.setenv(pseudonym.ENV_NAME, KEY)
+    assert stored_example(ExampleCur("pät-ient-é"), "u1", "t_p1", "pat_no", "P-1") is None

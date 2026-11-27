@@ -55,11 +55,11 @@ def pseudonymise(value, environ=None) -> str:
 
 def matches(value, stored, environ=None):
     """Which algorithm turns ``value`` into ``stored``: ``"HMAC-SHA256"``, ``"SHA-256"`` or None (neither)."""
-    stored = str(stored)
-    plain = hashlib.sha256(str(value).encode("utf-8")).hexdigest()
+    stored = str(stored).encode("utf-8")        # bytes: compare_digest raises TypeError on a non-ASCII str
+    plain = hashlib.sha256(str(value).encode("utf-8")).hexdigest().encode()
     if hmac.compare_digest(plain, stored):
         return PLAIN
     key = _key(environ)
-    if key and hmac.compare_digest(hmac.new(key, str(value).encode("utf-8"), hashlib.sha256).hexdigest(), stored):
+    if key and hmac.compare_digest(hmac.new(key, str(value).encode("utf-8"), hashlib.sha256).hexdigest().encode(), stored):
         return HMAC
     return None
