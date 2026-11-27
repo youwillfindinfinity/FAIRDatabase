@@ -539,9 +539,11 @@ def test_an_unreadable_budget_table_refuses_the_noise_page_with_the_fixed_senten
     assert store.BUDGET_UNREADABLE in r.get_data(as_text=True) and not ctx.state["noise"] and not ctx.state["charges"]
 
 
-def test_the_noise_page_says_that_epsilon_spent_on_a_deleted_original_is_no_longer_counted(ctx):
-    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
-    assert "spent on an original that has since been deleted is no longer counted against its copies" in html
+def test_the_noise_page_says_that_epsilon_spent_on_a_deleted_original_is_no_longer_counted_only_when_a_budget_is_enrolled(ctx):
+    sentence = "spent on an original that has since been deleted is no longer counted against its copies"
+    assert sentence not in ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    ctx.state["budget"] = {"total": 3.0, "spent": 0.0, "remaining": 3.0}
+    assert sentence in ctx.get("/gdpr/7/noise").get_data(as_text=True)
 
 
 def test_the_result_page_says_not_computed_for_a_missing_p29_and_never_shows_zero(ctx):

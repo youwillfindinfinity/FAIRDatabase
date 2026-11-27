@@ -54,6 +54,10 @@ pk_resolve() {
         # ; ' \ & | ( ) or backtick would cut the value short and the application would silently fall back to SHA-256.
         FAIRDB_PSEUDONYM_KEY="$(pk_read_raw "$1")"
         echo "  ${PK_NAME}: kept (value not shown)"
+        local raw="$FAIRDB_PSEUDONYM_KEY"
+        if [[ "${raw:0:1}" == '"' && "$raw" == *[\$\`]* ]]; then
+            echo "[WARN] ${PK_NAME} is double-quoted and contains \$ or a backtick; the shell may change it. Use single quotes." >&2
+        fi
     else
         FAIRDB_PSEUDONYM_KEY="$(openssl rand -hex 32)"
         echo "  ${PK_NAME}: generated (value not shown)"

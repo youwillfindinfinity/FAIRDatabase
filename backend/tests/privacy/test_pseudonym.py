@@ -331,3 +331,20 @@ def test_without_readlink_or_realpath_a_symlinked_env_is_refused_and_the_link_is
     done = shimmed_run(link, tmp_path)
     assert done.returncode == 1 and "symbolic link" in done.stderr
     assert link.is_symlink() and real.read_text() == "A=1\n"
+
+
+@pytest.mark.parametrize("special", ["$", "`"])
+def test_a_kept_double_quoted_key_with_a_dollar_or_backtick_gets_a_warning_without_the_value(tmp_path, special):
+    body = "0123456789abcdefghij" + special + "KLMNOPQRSTUV"
+    env = tmp_path / ".env"
+    env.write_text('FAIRDB_PSEUDONYM_KEY="' + body + '"\n')
+    done = lib('pk_resolve "$1"', env)
+    assert "[WARN] FAIRDB_PSEUDONYM_KEY is double-quoted and contains $ or a backtick; the shell may change it. Use single quotes." in done.stderr
+    assert body not in done.stdout and body not in done.stderr and "0123456789abcdefghij" not in done.stderr
+
+
+def test_no_warning_for_a_single_quoted_or_plain_key(tmp_path):
+    env = tmp_path / ".env"
+    for text in ("'" + "0123456789abcdefghij$KLMNOPQRSTUV" + "'", KEY, '"' + KEY + '"'):
+        env.write_text("FAIRDB_PSEUDONYM_KEY=" + text + "\n")
+        assert lib('pk_resolve "$1"', env).stderr == ""
