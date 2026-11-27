@@ -374,7 +374,7 @@ def _preview(cur, source):
 
 @routes.post("/<int:dataset_id>/preview")
 @login_required(*ROLES)
-@limiter.limit("30 per minute", key_func=_user_key, methods=["POST"])
+@limiter.limit("120 per minute", key_func=_user_key, methods=["POST"])
 def preview(dataset_id):
     return _guard(dataset_id, _preview, as_json=True)
 

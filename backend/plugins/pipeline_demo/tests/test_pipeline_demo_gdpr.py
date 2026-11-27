@@ -42,30 +42,30 @@ class DB:
 
 def test_the_leftover_check_goes_through_the_kernel_facade(monkeypatch):
     seen = []
-    monkeypatch.setattr(loading.kg, "assert_erased", lambda cur, ids: seen.append(list(ids)))
-    loading.assert_gdpr_erased(Cur(), (1, 2))
-    assert seen == [[1, 2]]
-    loading.assert_gdpr_erased(Cur(), ())
-    assert seen[-1] == []
+    monkeypatch.setattr(loading.kg, "assert_erased", lambda cur, ids, owner: seen.append((list(ids), owner)))
+    loading.assert_gdpr_erased(Cur(), (1, 2), 'u1')
+    assert seen == [([1, 2], 'u1')]
+    loading.assert_gdpr_erased(Cur(), (), 'u1')
+    assert seen[-1] == ([], 'u1')
 
 
 def test_datasets_the_drop_skipped_keep_their_gdpr_rows_and_are_not_checked(monkeypatch, caplog):
     seen = []
-    monkeypatch.setattr(loading.kg, "assert_erased", lambda cur, ids: seen.append(list(ids)))
+    monkeypatch.setattr(loading.kg, "assert_erased", lambda cur, ids, owner: seen.append((list(ids), owner)))
     cur = Cur(rows=[(2, "shared_tbl")])                       # id 2 still has its catalogue row: the table is shared
     with caplog.at_level("WARNING"):
-        loading.assert_gdpr_erased(cur, [1, 2, 3])
-    assert seen == [[1, 3]] and cur.params[0] == ([1, 2, 3],)
+        loading.assert_gdpr_erased(cur, [1, 2, 3], 'u1')
+    assert seen == [([1, 3], 'u1')] and cur.params[0] == ([1, 2, 3],)
     assert any("shared_tbl" in r.getMessage() and "GDPR" in r.getMessage() for r in caplog.records)
     assert not any("u1" in r.getMessage() for r in caplog.records)
 
 
 def test_a_real_leftover_of_a_dropped_dataset_still_stops_the_deletion(monkeypatch):
-    def leftover(cur, ids):
+    def leftover(cur, ids, owner):
         raise loading.kg.EraseIncomplete("GDPR rows remain in _fd.gdpr_noise_runs")
     monkeypatch.setattr(loading.kg, "assert_erased", leftover)
     with pytest.raises(loading.kg.EraseIncomplete):
-        loading.assert_gdpr_erased(Cur(rows=[(2, "shared_tbl")]), [1, 2])
+        loading.assert_gdpr_erased(Cur(rows=[(2, "shared_tbl")]), [1, 2], 'u1')
 
 
 def test_protected_copies_are_empty_without_the_tables_or_on_error_and_otherwise_read_per_owner(monkeypatch):

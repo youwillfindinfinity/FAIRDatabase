@@ -109,3 +109,20 @@ def test_the_page_also_has_the_text_table_with_the_error_as_a_share_of_the_range
     assert [e for e, _ in rows] == ["0.1", "0.2", "0.5", "1", "2", "3", "5", "7", "10"]
     for e, v in rows:
         assert float(v) == pytest.approx(dp.expected_error(1, 0, 1, float(e)), rel=1e-3)
+
+
+def test_a_noisy_file_is_never_saved_without_its_audit_row(page, monkeypatch):
+    def refuse(*a, **k):
+        raise RuntimeError("audit store down")
+    monkeypatch.setattr(form.audit, "record", refuse)
+    page.post("/privacy/differential_privacy", data={**DATA, "epsilon": "0.5"})
+    assert page.saved == []                                      # the audit comes first: no row, no saved file
+
+
+def test_the_audit_row_is_written_and_committed_before_the_noisy_file_is_saved(page, monkeypatch):
+    order = []
+    monkeypatch.setattr(form.audit, "record", lambda *a, **k: order.append("audit"))
+    monkeypatch.setattr(page.db, "commit", lambda self=None: order.append("commit"), raising=False)
+    monkeypatch.setattr(form.DifferentialPrivacyHandler, "_save_dataframe", lambda self, d: order.append("save"))
+    page.post("/privacy/differential_privacy", data={**DATA, "epsilon": "0.5"})
+    assert order == ["audit", "commit", "save"]

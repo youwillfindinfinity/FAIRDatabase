@@ -379,7 +379,7 @@ def pseudonym_example(cur, owner_id, story, dataset):
     return dataset["dataset_id"], found[0], rows[0][0], found[1]
 
 
-def assert_gdpr_erased(cur, dataset_ids) -> None:
+def assert_gdpr_erased(cur, dataset_ids, owner_id) -> None:
     """Raise ``kernel.gdpr.EraseIncomplete`` when GDPR rows of the deleted datasets are still there.
 
     A dataset whose catalogue row is still there was skipped by the drop on purpose (a table shared with another
@@ -392,7 +392,7 @@ def assert_gdpr_erased(cur, dataset_ids) -> None:
         for name in dict.fromkeys(skipped.values()):
             _log.warning("GDPR rows of table %s were not checked: the drop skipped it", name)
         ids = [i for i in ids if i not in skipped]
-    kg.assert_erased(cur, ids)
+    kg.assert_erased(cur, ids, owner_id)
 
 
 def protected_copies(db, owner_id, dataset_ids) -> dict:

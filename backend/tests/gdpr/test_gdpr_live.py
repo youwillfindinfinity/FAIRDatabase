@@ -149,7 +149,7 @@ def scenario(db, owner, tables, monkeypatch):
         main = [std.table_name, prot.table_name] if original_gone else [made.table_name, std.table_name, prot.table_name]
         ids = (made.dataset_id, std.dataset_id, prot.dataset_id)
         assert purge.drop_datasets(cur, owner, main) == len(main)
-        gstore.assert_erased(cur, ids)                                              # the rows went with their datasets
+        gstore.assert_erased(cur, ids, owner)                                            # the rows went with their datasets
         cur.execute("SELECT count(*) FROM _fd.plugin_audit WHERE actor = %s AND resource LIKE 'gdpr\\_%%'", (owner,))
         assert cur.fetchone()[0] == (2 if chain_checked else 1)    # the audit rows survive a dataset drop
         gstore.purge_owner_rows(cur, owner)                                         # the guest purge removes it

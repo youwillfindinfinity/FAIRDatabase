@@ -173,15 +173,15 @@ def test_the_tolerance_is_for_rounding_only_one_and_two_tenths_fit_in_three_tent
 
 
 def test_erase_checks_fail_loudly_when_rows_remain_and_never_block_without_rights():
-    store.assert_erased(Cur(), [1, 2])
-    store.assert_erased(Cur(counts={"_fd.gdpr_noise_runs": 3}), [])
+    store.assert_erased(Cur(), [1, 2], 'u1')
+    store.assert_erased(Cur(counts={"_fd.gdpr_noise_runs": 3}), [], 'u1')
     with pytest.raises(store.EraseIncomplete, match="gdpr_noise_runs"):
-        store.assert_erased(Cur(counts={"_fd.gdpr_noise_runs": 1}), [1])
+        store.assert_erased(Cur(counts={"_fd.gdpr_noise_runs": 1}), [1], 'u1')
     with pytest.raises(store.EraseIncomplete, match="gdpr_protections"):
-        store.assert_erased(Cur(counts={"_fd.gdpr_protections": 1}), [1])
+        store.assert_erased(Cur(counts={"_fd.gdpr_protections": 1}), [1], 'u1')
     for right in ("DELETE", "SELECT"):
         cur = Cur(rights={"SELECT", "INSERT", "UPDATE", "DELETE"} - {right}, counts={"_fd.gdpr_assessments": 5})
-        store.assert_erased(cur, [1])
+        store.assert_erased(cur, [1], 'u1')
         store.purge_owner_rows(cur, "u1")
         store.assert_owner_clear(cur, "u1")
         assert not any(re.search(r"FROM _fd\.gdpr_", s) for s in cur.sql if s.startswith(("SELECT count", "DELETE")))
@@ -269,3 +269,32 @@ def test_the_protected_copy_needs_one_output_row_per_kept_source_row_and_one_fla
         store.create_protected(Cur(), rows=[["x"]], patients=["h0", "h1"], keep=[True, False, True], **common)
     with pytest.raises(ValueError):
         store.create_protected(Cur(), rows=[["x"], ["y"]], patients=["h0", "h1"], keep=[True, False], **common)
+
+
+class OwnedRows(Cur):
+    """Counts GDPR rows the way the database would: by dataset id and, when asked, by owner."""
+
+    def __init__(self, rows):
+        super().__init__()
+        self.owned = rows                      # [(table, dataset id, owner)]
+
+    def execute(self, sql, params=()):
+        text = " ".join(sql.split())
+        if text.startswith("SELECT count(*) FROM _fd.gdpr_"):
+            table = re.search(r"FROM (_fd\.\w+)", text).group(1)
+            ids = params[0]
+            owner = params[1] if "owner_id = %s" in text else None
+            self.sql.append(text); self.params.append(params)
+            self.rows = [(sum(1 for t, d, o in self.owned if t == table and d in ids and (owner is None or o == owner)),)]
+            return
+        super().execute(sql, params)
+
+
+def test_another_owners_gdpr_rows_do_not_stop_an_erase_check_but_the_owners_own_do():
+    rows = [("_fd.gdpr_noise_runs", 5, "someone-else")]
+    store.assert_erased(OwnedRows(rows), [5], "u1")
+    with pytest.raises(store.EraseIncomplete, match="gdpr_noise_runs"):
+        store.assert_erased(OwnedRows(rows + [("_fd.gdpr_noise_runs", 5, "u1")]), [5], "u1")
+    cur = OwnedRows([])
+    store.assert_erased(cur, [5], "u1")
+    assert all("owner_id = %s" in s for s in cur.sql if s.startswith("SELECT count(*) FROM _fd.gdpr_")) and ([5], "u1") in cur.params

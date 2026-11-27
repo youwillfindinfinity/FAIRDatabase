@@ -176,7 +176,7 @@ def delete_history():
             ids = loading.demo_dataset_ids(cur, g.user)              # read first: the FAIR rows are checked afterwards
             dropped = loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
             loading.assert_fair_erased(cur, ids)                     # FAIR rows go with their dataset; leftovers stop it
-            loading.assert_gdpr_erased(cur, ids)                     # so do the GDPR rows
+            loading.assert_gdpr_erased(cur, ids, g.user)                 # so do the GDPR rows
             recorder.purge_owner(cur, g.user)
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
                      after={"owner": str(g.user), "all": True, "datasets": dropped})

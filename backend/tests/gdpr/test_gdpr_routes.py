@@ -553,17 +553,17 @@ def test_the_result_page_says_not_computed_for_a_missing_p29_and_never_shows_zer
     assert "before not computed, after not computed" in html and "0.000" not in html
 
 
-@pytest.mark.parametrize("path, form", [
-    ("/gdpr/7/risk", {"qi": ["birth_date"], "k": "5"}),
-    ("/gdpr/7/protect", {"action": "preview"}),
-    ("/gdpr/7/preview", {"k": "5"}),
-    ("/gdpr/7/noise", {"action": "chart", "epsilon": "1", "col": ["bmi"], "lo__bmi": "10", "hi__bmi": "80"}),
+@pytest.mark.parametrize("path, form, limit", [
+    ("/gdpr/7/risk", {"qi": ["birth_date"], "k": "5"}, 30),
+    ("/gdpr/7/protect", {"action": "preview"}, 30),
+    ("/gdpr/7/preview", {"k": "5"}, 120),                      # the live picture calls it on every pause: a higher limit
+    ("/gdpr/7/noise", {"action": "chart", "epsilon": "1", "col": ["bmi"], "lo__bmi": "10", "hi__bmi": "80"}, 30),
 ])
-def test_every_posting_gdpr_route_is_rate_limited_per_user_at_30_a_minute(ctx, path, form):
+def test_every_posting_gdpr_route_is_rate_limited_per_user(ctx, path, form, limit):
     with ctx.session_transaction() as s:
         s["user"] = USER
-    codes = [ctx.post(path, data=form).status_code for _ in range(32)]
-    assert 429 not in codes[:30] and codes[30:] == [429, 429]
+    codes = [ctx.post(path, data=form).status_code for _ in range(limit + 2)]
+    assert 429 not in codes[:limit] and codes[limit:] == [429, 429]
 
 
 def test_reading_the_pages_is_not_counted_against_the_posting_limit(ctx):

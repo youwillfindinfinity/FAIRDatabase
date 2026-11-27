@@ -272,12 +272,13 @@ class DifferentialPrivacyHandler(BaseHandler):
 
             self._update_selected_columns(categorical, numerical)
             df_noisy = self._add_noise(df, categorical, numerical, epsilon=epsilon)
-            self._save_dataframe(df_noisy)
-            # Every privacy action is audited: parameters and counts only, never a value or a column name.
+            # Every privacy action is audited: parameters and counts only, never a value or a column name. The audit row
+            # is written and committed BEFORE the noisy file is saved, so a saved file always has its audit row.
             audit.record("gdpr_noise_file", actor=g.user, action="update",
                          after={"epsilon": epsilon, "categorical_columns": len(categorical),
                                 "numerical_columns": len(numerical), "range_from_data": True})
             g.db.commit()
+            self._save_dataframe(df_noisy)
 
             self._update_context({"selected_columns": True, "epsilon": epsilon,
                                   "epsilon_total": epsilon * (len(categorical) + len(numerical))})

@@ -261,8 +261,9 @@ def save_noise_run(cur, dataset_id, owner_id, epsilon, columns, charged):
 
 # ---- erasure -----------------------------------------------------------------------------------------------------
 
-def assert_erased(cur, dataset_ids):
-    """Raise EraseIncomplete when any GDPR row of these datasets is still there.
+def assert_erased(cur, dataset_ids, owner_id):
+    """Raise EraseIncomplete when any GDPR row of these datasets that belongs to ``owner_id`` is still there (another
+    owner's rows are never counted).
 
     Needs the app role's rights to look; without them (tables missing, or created but not granted yet) nothing can be
     counted and nothing needs to be: the rows go with their dataset through ``ON DELETE CASCADE``.
@@ -272,7 +273,7 @@ def assert_erased(cur, dataset_ids):
         return
     for name, column in (("_fd.gdpr_assessments", "dataset_id"), ("_fd.gdpr_protections", "protected_dataset_id"),
                          ("_fd.gdpr_noise_runs", "dataset_id")):
-        cur.execute(f"SELECT count(*) FROM {name} WHERE {column} = ANY(%s)", (ids,))
+        cur.execute(f"SELECT count(*) FROM {name} WHERE {column} = ANY(%s) AND owner_id = %s", (ids, owner_id))
         if cur.fetchone()[0]:
             raise EraseIncomplete(f"GDPR rows remain in {name}")
 
