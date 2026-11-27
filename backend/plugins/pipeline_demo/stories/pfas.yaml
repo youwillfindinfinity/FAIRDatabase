@@ -203,9 +203,14 @@ acts:
           date, a postcode and a delivery date together can still single out one
           mother. Measure how many people stand out.
         hints:
-          - 'The red dots in the diagram are people nobody else shares a profile with.'
+          - 'The filled dots in the diagram are people nobody else shares a profile with; the rings are people in a group of five or more.'
           - 'k is the size of the smallest group of people who share the same combination.'
         complete_when: {event: gdpr.risk_assessed}
+        guide:
+          - {page: /demo/board, target: "guide:gdpr", say: "Open the GDPR page for the dataset you standardised."}
+          - {page: /gdpr/, target: "guide:gdpr-risk-form", action: look, say: "Birth date, postcode and delivery date are ticked: together they can single someone out."}
+          - {page: /gdpr/, target: "guide:gdpr-run-risk", say: "Measure how many people stand out."}
+          - {page: /gdpr/, target: "guide:gdpr-risk-diagram", action: look, say: "Each filled dot is a person whose combination is shared by fewer than 5 rows; a ring is a person in a group of 5 or more."}
       - slug: protect
         title: Protect them
         kind: main
@@ -217,9 +222,16 @@ acts:
         hints:
           - 'Try age bands and the first digits of the postcode first.'
           - 'Each change costs some detail; watch how much the data can still tell you.'
+          - 'With every column kept, about a sixth of the rows would have to go; removing one column keeps almost all of them.'
         complete_when:
           event: gdpr.k_anonymity_reached
           where: {k: {gte: 5}}
+        guide:
+          - {page: /demo/board, target: "guide:gdpr", say: "Open the GDPR page for the dataset you standardised."}
+          - {page: /gdpr/, target: "guide:gdpr-to-protect", say: "Measure first if you have not, then go on and protect them."}
+          - {page: /gdpr/, target: "guide:gdpr-plan", action: look, say: "The plan: one choice per column. The suggestion removes the fewest columns and rows."}
+          - {page: /gdpr/, target: "guide:gdpr-before-after", action: look, say: "Compare the filled dots before and after (a cross is a removed row), and read how many rows are removed."}
+          - {page: /gdpr/, target: "guide:gdpr-create", say: "Create the protected dataset. Your original is not changed."}
       - slug: play-epsilon
         title: Play with ε
         kind: side
@@ -231,6 +243,11 @@ acts:
           - 'Smaller ε means more noise and more privacy.'
           - 'Every ε you spend counts against the dataset''s privacy budget.'
         complete_when: {event: gdpr.noise_applied}
+        guide:
+          - {page: /demo/board, target: "guide:gdpr-noise", say: "Open the noise page for the dataset."}
+          - {page: /gdpr/, target: "guide:gdpr-epsilon", action: look, say: "Slide ε: smaller means more noise and more privacy."}
+          - {page: /gdpr/, target: "guide:gdpr-columns", action: look, say: "Choose columns and public bounds (the plausible range is proposed)."}
+          - {page: /gdpr/, target: "guide:gdpr-apply", say: "Release the noisy means and see how far they are from the true ones."}
 
   - slug: fl
     title: Learning without sharing

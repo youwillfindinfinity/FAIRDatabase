@@ -106,6 +106,23 @@ The dataset search also matches FAIR titles, subjects and standard concepts, but
 already read under the existing access rules: admins read every dataset that is not hidden, everyone else reads
 their own and the ones they were granted. Other users' demo data stays hidden.
 
+## Act 4: GDPR (and the hashed-ID mission of Act 1)
+
+The pages are core, not part of the plugin: `/gdpr/` (`backend/src/privacy/gdpr_routes.py`). The board links each
+dataset to the risk page of its standardised copy (ISO dates, one unit) and to the noise page, points the Show me
+arrow at the first dataset that has a standardised copy, and links the protected copy once it exists. The missions
+complete on `gdpr.risk_assessed`, `gdpr.k_anonymity_reached` (the id is the new protected dataset, `k` the achieved
+group size) and `gdpr.noise_applied`. A protected copy is a new dataset (`_fd.dataset_versions`, `kind='protected'`);
+the standardised copy and the original are never changed and the patient keys are kept exactly. On the PFAS data, with
+three quasi-identifiers, keeping every column costs about a sixth of the rows; the default plan (at most 10% removed)
+gives up or coarsens one column. "Delete my demo history" also checks that no GDPR row is left and stops, rolling
+back, if one is.
+
+`hashed-ids` completes when the drawer is opened: the overlay asks `POST /demo/api/pseudonyms/viewed`, and the server
+records one demo patient number before and after pseudonymisation (shown only in the drawer). Without
+`FAIRDB_PSEUDONYM_KEY` the stored value is a plain SHA-256 and the event says so; create a key with
+`bash scripts/make-pseudonym-key.sh` (it never prints the key). If you set the key by hand, use single quotes.
+
 ## RBAC
 
 Every signed-in role, including `tester`, can take the demo. Users only see their own demo sessions
