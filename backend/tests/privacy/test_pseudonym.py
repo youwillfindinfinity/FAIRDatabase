@@ -339,7 +339,7 @@ def test_a_kept_double_quoted_key_with_a_dollar_or_backtick_gets_a_warning_witho
     env = tmp_path / ".env"
     env.write_text('FAIRDB_PSEUDONYM_KEY="' + body + '"\n')
     done = lib('pk_resolve "$1"', env)
-    assert "[WARN] FAIRDB_PSEUDONYM_KEY is double-quoted and contains $ or a backtick; the shell may change it. Use single quotes." in done.stderr
+    assert "[WARN] FAIRDB_PSEUDONYM_KEY is not single-quoted and contains $ or a backtick; the shell may change it. Use single quotes." in done.stderr
     assert body not in done.stdout and body not in done.stderr and "0123456789abcdefghij" not in done.stderr
 
 
@@ -356,5 +356,5 @@ def test_an_unquoted_kept_key_with_a_dollar_or_backtick_gets_the_same_warning_wi
     env = tmp_path / ".env"
     env.write_text("FAIRDB_PSEUDONYM_KEY=" + body + "\n")
     done = lib('pk_resolve "$1"', env)
-    assert "[WARN] FAIRDB_PSEUDONYM_KEY is double-quoted and contains $ or a backtick; the shell may change it. Use single quotes." in done.stderr
+    assert "[WARN] FAIRDB_PSEUDONYM_KEY is not single-quoted and contains $ or a backtick; the shell may change it. Use single quotes." in done.stderr
     assert body not in done.stdout and body not in done.stderr
