@@ -642,6 +642,9 @@ services:
       FAIRDB_GUEST_TTL_HOURS: ${FAIRDB_GUEST_TTL_HOURS:-24}
       FAIRDB_GUEST_MAX_ACTIVE: ${FAIRDB_GUEST_MAX_ACTIVE:-200}
 
+      # Secret key for pseudonymising patient identifiers at upload (HMAC-SHA256); see scripts/make-pseudonym-key.sh
+      FAIRDB_PSEUDONYM_KEY: ${FAIRDB_PSEUDONYM_KEY:-}
+
       # Federated learning service (running on host machine)
       FED_API_BASE: http://host.docker.internal:7070
 

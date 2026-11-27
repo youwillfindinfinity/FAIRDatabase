@@ -199,6 +199,15 @@ else
     exit 1
 fi
 
+# Patient-identifier pseudonymisation key: kept across re-runs, generated once, never printed.
+FAIRDB_PSEUDONYM_KEY=$(read_env_var "FAIRDB_PSEUDONYM_KEY")
+if [[ ${#FAIRDB_PSEUDONYM_KEY} -lt 32 ]]; then
+    FAIRDB_PSEUDONYM_KEY=$(openssl rand -hex 32)
+    echo "  FAIRDB_PSEUDONYM_KEY: generated (value not shown)"
+else
+    echo "  FAIRDB_PSEUDONYM_KEY: kept (value not shown)"
+fi
+
 # --- Step 2: Derive secrets (idempotent) ---
 #
 # These are preserved across re-runs by reading them back from .env, exactly
@@ -370,6 +379,10 @@ ADMIN_BOOTSTRAP_ALLOW_AUTOCONFIRM=${ADMIN_BOOTSTRAP_ALLOW_AUTOCONFIRM:-true}
 # Folder names: pbpk, horizontal_fl. Preserved across bootstrap re-runs.
 FAIRDB_PLUGINS=$FAIRDB_PLUGINS
 FAIRDB_PLUGINS_DISABLED=$FAIRDB_PLUGINS_DISABLED
+
+# Secret key for pseudonymising patient identifiers at upload (HMAC-SHA256). Kept across re-runs; back it up like a
+# password. Never derived from SECRET_KEY. Without it uploads fall back to a plain SHA-256 hash.
+FAIRDB_PSEUDONYM_KEY=$FAIRDB_PSEUDONYM_KEY
 
 # Flask-specific Supabase vars
 SUPABASE_URL=http://kong:8000
