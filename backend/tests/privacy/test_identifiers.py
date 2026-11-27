@@ -9,7 +9,7 @@ def kinds(headers, rows=()):
 
 
 @pytest.mark.parametrize("header", [
-    "name", "full_name", "mother_name", "Voornaam", "achternaam", "naam", "email", "E-mail", "phone",
+    "name", "full_name", "person_name", "mother_name", "Voornaam", "achternaam", "naam", "email", "E-mail", "phone",
     "telefoonnummer", "address", "adres", "straatnaam", "BSN", "ssn", "patient_id", "PatientID",
     "patient_nr", "pat_no", "MRN", "pid", "iban",
 ])

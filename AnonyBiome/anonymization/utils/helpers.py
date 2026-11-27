@@ -16,7 +16,9 @@ def compute_partition_by_ids(dataset: pd.DataFrame, quasi_cols: list) -> list:
     filtering by the privacy pipeline). ``groupby().indices`` yields the
     integer positions ``.iloc`` expects.
     """
-    grouped = dataset.groupby(by=quasi_cols)
+    # dropna=False: a row with a missing quasi-identifier is still a person. With the default (dropna=True) pandas
+    # leaves such rows out of every group, so they were never counted and never removed.
+    grouped = dataset.groupby(by=quasi_cols, dropna=False)
     partitions = [list(positions) for positions in grouped.indices.values()]
     return partitions
 

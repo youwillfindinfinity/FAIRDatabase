@@ -54,7 +54,7 @@ _SPECIAL = re.compile(
 # Matched against the header with all separators removed, so "dateofbirth", "last_name" and
 # "LastName" are one form. Bare "name"/"mail" count only as a person's name or an e-mail address:
 # "gene_name", "file_name" or "mail_flag" are not flagged.
-_PERSON = (r"(first|last|full|given|family|sur|maiden|mother|father|child|patient|partner|middle|parent|"
+_PERSON = (r"(person|first|last|full|given|family|sur|maiden|mother|father|child|patient|partner|middle|parent|"
            r"doctor|gp|physician|huisarts|arts)")
 _ID_PREFIX = (r"(patient|pat|pt|subject|subj|participant|donor|record|study|user|case|dossier|hospital|"
               r"ziekenhuis|national|insurance|verzekerings|nhs|sofi)")

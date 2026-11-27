@@ -52,7 +52,9 @@ def enforce_privacy(
       - name: k_thresh
         type: integer
         default: 1
-        description: Min required k-anonymity.
+        description: >
+          Groups with ``k_thresh`` rows or fewer are removed, so only groups LARGER than ``k_thresh`` are kept
+          (``k_thresh=5`` keeps groups of 6 or more). This is a strict ``>``, not Sweeney's "at least k".
       - name: l_thresh
         type: number
         default: 0.0
