@@ -28,7 +28,8 @@ fi
 source "$REPO_ROOT/scripts/pseudonym-key-lib.sh"
 
 # Work on the real file when .env is a symlink, so the link itself is not replaced.
-TARGET="$(readlink -f "$ENV_FILE")"
+TARGET="$(readlink -f "$ENV_FILE" 2>/dev/null || true)"
+[[ -n "$TARGET" ]] || TARGET="$ENV_FILE"    # old BSD / macOS readlink has no -f
 
 # A usable key follows the application's rule: at least 32 characters, at least 8 distinct, after trimming and quotes.
 if pk_is_good "$(pk_read "$TARGET")"; then

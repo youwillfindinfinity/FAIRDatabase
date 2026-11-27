@@ -33,6 +33,13 @@ pk_read() {
     pk_clean "$raw"
 }
 
+# pk_read_raw FILE: the last key line's value exactly as written (only a trailing carriage return removed).
+pk_read_raw() {
+    local raw
+    raw="$(grep -E "^(export[[:space:]]+)?${PK_NAME}=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+    printf '%s' "${raw//$'\r'/}"
+}
+
 # pk_prepare_env_file FILE: create a missing file private (mode 600); an existing file keeps its mode.
 pk_prepare_env_file() {
     [[ -e "$1" ]] || ( umask 077; : > "$1" )
@@ -44,6 +51,8 @@ pk_resolve() {
     v="$(pk_read "$1")"
     if pk_is_good "$v"; then
         FAIRDB_PSEUDONYM_KEY="$v"
+        # A hand-set value with #, a space or $ needs its quotes in the env file: write it back exactly as it was.
+        if [[ "$v" == *[\#\ \$]* ]]; then FAIRDB_PSEUDONYM_KEY="$(pk_read_raw "$1")"; fi
         echo "  ${PK_NAME}: kept (value not shown)"
     else
         FAIRDB_PSEUDONYM_KEY="$(openssl rand -hex 32)"

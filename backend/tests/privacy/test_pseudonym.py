@@ -283,3 +283,11 @@ def test_a_new_env_file_is_private_and_an_existing_one_keeps_its_mode(tmp_path):
     old.chmod(0o640)
     assert lib('pk_prepare_env_file "$1"', old).returncode == 0
     assert oct(old.stat().st_mode & 0o777) == "0o640" and old.read_text() == "A=1\n"
+
+
+def test_bootstrap_writes_back_a_hand_set_value_that_needs_its_quotes_exactly_as_it_was(tmp_path):
+    env = tmp_path / ".env"
+    value = '"' + "ab cd#ef$gh" + "0123456789xyzABCDEFGHIJKLM" + '"'
+    env.write_text("FAIRDB_PSEUDONYM_KEY=" + value + "\r\n")
+    done = lib('pk_resolve "$1"; [[ "$FAIRDB_PSEUDONYM_KEY" == "$2" ]] && echo SAME', env, value)
+    assert "kept" in done.stdout and "SAME" in done.stdout
