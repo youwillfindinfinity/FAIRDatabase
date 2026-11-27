@@ -13,6 +13,7 @@ from flask import (
 )
 
 from src.auth.decorators import login_required
+from src.privacy import pseudonym
 from src.datasets.hidden import filter_hidden
 from .form import GrantsHandler, RoleAssignHandler, UserListHandler
 
@@ -24,7 +25,7 @@ routes = Blueprint("admin_routes", __name__)
 @login_required("admin")
 def users():
     handler = UserListHandler().load()
-    return render_template("admin/users.html", **handler.ctx)
+    return render_template("admin/users.html", pseudonym_key=pseudonym.key_status(), **handler.ctx)
 
 
 @routes.route("/users/<user_id>/role", methods=["POST"])

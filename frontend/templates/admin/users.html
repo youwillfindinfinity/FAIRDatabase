@@ -14,6 +14,16 @@
       </div>
    {% endif %}
    {% endwith %}
+   {% if pseudonym_key and not pseudonym_key.configured %}
+   <div class="container mt-3">
+      <div class="alert alert-warning" role="alert" id="pseudonym-key-warning" style="color:#111;background:#fff3cd">
+         <strong>Patient identifiers are stored with a plain SHA-256 hash.</strong>
+         {% if pseudonym_key.problem == "weak" %}FAIRDB_PSEUDONYM_KEY is set but too short or too repetitive (it needs at least 32 characters).{% else %}FAIRDB_PSEUDONYM_KEY is not set.{% endif %}
+         New uploads are pseudonymised with a secret key (HMAC-SHA256) once it is set; tables uploaded earlier keep the hashes they have.
+         Run <code style="color:#111">bash scripts/make-pseudonym-key.sh</code> on the server and restart it.
+      </div>
+   </div>
+   {% endif %}
    <h1>User management
       <small class="text-muted">Approve and assign roles for FAIRDatabase users.</small>
    </h1>
