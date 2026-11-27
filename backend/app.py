@@ -154,6 +154,7 @@ def _apply_schema(app, order=None):
         "guest_schema.sql",
         "standardise_schema.sql",
         "fair_schema.sql",
+        "gdpr_schema.sql",
         "demo_schema.sql",
     ]
     try:
