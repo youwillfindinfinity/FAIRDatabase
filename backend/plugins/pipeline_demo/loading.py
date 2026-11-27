@@ -10,7 +10,7 @@ import functools
 import logging
 import re
 
-from kernel import datasets as kd, fair as kf, privacy, standardise as ks
+from kernel import datasets as kd, fair as kf, gdpr as kg, privacy, standardise as ks
 
 from . import recorder
 from .datasets import generate
@@ -18,7 +18,8 @@ from .datasets import generate
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
            "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
-           "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed"]
+           "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed",
+           "assert_gdpr_erased", "protected_copies"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -376,3 +377,32 @@ def pseudonym_example(cur, owner_id, story, dataset):
     if found is None:
         return None
     return dataset["dataset_id"], found[0], rows[0][0], found[1]
+
+
+def assert_gdpr_erased(cur, dataset_ids) -> None:
+    """Raise ``kernel.gdpr.EraseIncomplete`` when GDPR rows of the deleted datasets are still there.
+
+    A dataset whose catalogue row is still there was skipped by the drop on purpose (a table shared with another
+    owner): its GDPR rows stay with it, so it is not checked (the same filter as ``assert_fair_erased``). Only the table
+    name is logged."""
+    ids = [int(i) for i in dataset_ids]
+    if ids:
+        cur.execute("SELECT id, main_table FROM _fd.metadata_tables WHERE id = ANY(%s)", (ids,))
+        skipped = {r[0]: r[1] for r in cur.fetchall()}
+        for name in dict.fromkeys(skipped.values()):
+            _log.warning("GDPR rows of table %s were not checked: the drop skipped it", name)
+        ids = [i for i in ids if i not in skipped]
+    kg.assert_erased(cur, ids)
+
+
+def protected_copies(db, owner_id, dataset_ids) -> dict:
+    """``{dataset id: id of its latest protected copy}``; empty when GDPR is not set up or the lookup fails (the board must load)."""
+    try:
+        with db.cursor() as cur:
+            if not _exists(cur, "_fd.gdpr_protections"):
+                return {}
+            return kg.latest_protections(cur, owner_id, list(dataset_ids))
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(db)
+        _log.warning("could not read the protected copies for the board")
+        return {}

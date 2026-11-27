@@ -24,6 +24,11 @@
             ·
             <a href="{{ url_for('fair_routes.describe', dataset_id=d.dataset_id) }}"{% if d.dataset_id == fair_guide_dataset_id %} data-guide="fair"{% endif %}>FAIR</a>
             {% if (fair_scores or {}).get(d.dataset_id) is not none %}({{ fair_scores[d.dataset_id] }} of 100, self-assessment){% endif %}
+            ·
+            <a href="{{ url_for('gdpr_routes.risk', dataset_id=(gdpr_targets or {}).get(d.dataset_id, d.dataset_id)) }}"{% if d.dataset_id == gdpr_guide_dataset_id %} data-guide="gdpr"{% endif %}>GDPR</a>
+            {% set prot = (protected or {}).get((gdpr_targets or {}).get(d.dataset_id, d.dataset_id)) %}
+            {% if prot %}(<a href="{{ url_for('gdpr_routes.protected', dataset_id=prot) }}">protected copy</a>){% endif %}
+            · <a href="{{ url_for('gdpr_routes.noise', dataset_id=(gdpr_targets or {}).get(d.dataset_id, d.dataset_id)) }}"{% if d.dataset_id == gdpr_guide_dataset_id %} data-guide="gdpr-noise"{% endif %}>noise (ε)</a>
           </li>
         {% endfor %}
       </ul>

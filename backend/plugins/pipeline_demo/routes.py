@@ -176,11 +176,12 @@ def delete_history():
             ids = loading.demo_dataset_ids(cur, g.user)              # read first: the FAIR rows are checked afterwards
             dropped = loading.drop_user_demo_datasets(cur, g.user)   # before the sessions: the markers go with them
             loading.assert_fair_erased(cur, ids)                     # FAIR rows go with their dataset; leftovers stop it
+            loading.assert_gdpr_erased(cur, ids)                     # so do the GDPR rows
             recorder.purge_owner(cur, g.user)
         audit.record("pipeline_demo_sessions", actor=g.user, action="delete",
                      after={"owner": str(g.user), "all": True, "datasets": dropped})
         g.db.commit()
-    except (loading.DerivedLookupFailed, loading.kf.EraseIncomplete):
+    except (loading.DerivedLookupFailed, loading.kf.EraseIncomplete, loading.kg.EraseIncomplete):
         recorder._safe_rollback(g.db)
         _log.exception("deleting the demo history stopped: the copies or the FAIR rows could not be fully removed")
         flash("Your demo history could not be fully deleted; nothing was removed. Try again or ask an admin.",
@@ -378,12 +379,18 @@ def board():
     # FAIR scores use the standardisation of Act 2: Show me points at the first dataset that has a standardised copy
     fair_guide_dataset_id = next((d["dataset_id"] for d in datasets if d["dataset_id"] in versions),
                                  datasets[0]["dataset_id"] if datasets else None)
+    # GDPR works on the standardised copy when there is one (ISO dates, one unit); Show me points at the first such dataset
+    gdpr_targets = {d["dataset_id"]: versions.get(d["dataset_id"]) or d["dataset_id"] for d in datasets}
+    gdpr_guide_dataset_id = next((d["dataset_id"] for d in datasets if d["dataset_id"] in versions),
+                                 datasets[0]["dataset_id"] if datasets else None)
     return render_template(
         "pipeline_demo/board.html",
         datasets=datasets,
         versions=versions,
         guide_dataset_id=guide_dataset_id,
         fair_guide_dataset_id=fair_guide_dataset_id,
+        gdpr_targets=gdpr_targets, gdpr_guide_dataset_id=gdpr_guide_dataset_id,
+        protected=loading.protected_copies(g.db, g.user, list(gdpr_targets.values())),
         fair_scores=loading.fair_scores(g.db, g.user, [d["dataset_id"] for d in datasets]),
         has_data=has_data,
         files_error=files_error,

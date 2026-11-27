@@ -35,6 +35,7 @@ def client(monkeypatch):
     monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
     monkeypatch.setattr(loading, "demo_dataset_ids", lambda cur, uid: [1, 2])      # the FAIR leftovers check has its own tests
     monkeypatch.setattr(loading, "assert_fair_erased", lambda cur, ids: None)
+    monkeypatch.setattr(loading, "assert_gdpr_erased", lambda cur, ids: None)
     c = app.test_client()
     with c.session_transaction() as s:
         s["user"], s["email"] = str(uuid.uuid4()), "c@test.com"
@@ -119,7 +120,28 @@ def test_the_ids_are_read_before_the_datasets_are_dropped(client, monkeypatch):
     monkeypatch.setattr(loading, "demo_dataset_ids", lambda cur, uid: order.append("ids") or [5])
     monkeypatch.setattr(loading, "drop_user_demo_datasets", lambda cur, uid: order.append("drop") or 1)
     monkeypatch.setattr(loading, "assert_fair_erased", lambda cur, ids: order.append(("check", list(ids))))
+    monkeypatch.setattr(loading, "assert_gdpr_erased", lambda cur, ids: order.append(("gdpr", list(ids))))
     monkeypatch.setattr(recorder, "purge_owner", lambda cur, uid: None)
     monkeypatch.setattr(demo_routes.audit, "record", lambda *a, **k: None)
     assert c.post("/demo/history/delete").status_code == 302
-    assert order == ["ids", "drop", ("check", [5])]
+    assert order == ["ids", "drop", ("check", [5]), ("gdpr", [5])]
+
+
+def test_leftover_gdpr_rows_stop_the_delete_loudly_and_nothing_is_committed_or_purged(client, monkeypatch):
+    c, db = client
+    checked = []
+
+    def leftover(cur, ids):
+        checked.append(list(ids))
+        raise loading.kg.EraseIncomplete("GDPR rows remain in _fd.gdpr_assessments secret")
+
+    monkeypatch.setattr(loading, "assert_gdpr_erased", leftover)
+    monkeypatch.setattr(loading, "drop_user_demo_datasets", lambda cur, uid: 2)
+    purged = []
+    monkeypatch.setattr(recorder, "purge_owner", lambda cur, uid: purged.append(1))
+    r = c.post("/demo/history/delete")
+    assert r.status_code == 302 and db.commits == 0 and not purged and checked == [[1, 2]]
+    with c.session_transaction() as s:
+        messages = [m for _, m in s.get("_flashes", [])]
+    assert messages == ["Your demo history could not be fully deleted; nothing was removed. Try again or ask an admin."]
+    assert not any("secret" in m for m in messages)
