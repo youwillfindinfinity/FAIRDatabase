@@ -109,6 +109,13 @@
                <span class="sidebar-text">FAIR</span>
                </a>
             </li>
+            <li class="nav-item">
+               <a class="nav-link{% if current_path and current_path.startswith('/gdpr') %} active{% endif %}" href="/gdpr/"
+                  data-bs-toggle="tooltip" data-bs-placement="right" data-bs-title="GDPR">
+               <i class="fa-solid fa-user-shield"></i>
+               <span class="sidebar-text">GDPR</span>
+               </a>
+            </li>
             {% endif %}
             {% if is_admin %}
             <li class="nav-item">
