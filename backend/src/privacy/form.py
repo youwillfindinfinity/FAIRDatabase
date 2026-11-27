@@ -2,10 +2,12 @@
 Handlers for privacy processing and differential privacy noise addition in data anonymization workflows.
 """
 
-from flask import request, session
+from flask import g, request, session
+from kernel import audit
 from src.form_handler import BaseHandler
 from AnonyBiome.anonymization.enforce_privacy import enforce_privacy
 from AnonyBiome.anonymization.p_29 import P_29_score
+from .dp import DPError, parse_epsilon
 from .helpers import add_noise_to_df, validate_column_selection
 from src.exceptions import GenericExceptionHandler
 
@@ -261,11 +263,24 @@ class DifferentialPrivacyHandler(BaseHandler):
                 )
                 return
 
-            self._update_selected_columns(categorical, numerical)
-            df_noisy = self._add_noise(df, categorical, numerical, epsilon=2.0)
-            self._save_dataframe(df_noisy)
+            try:
+                # The epsilon the user chose; 2.0 (what the page always used) when the form sends none.
+                epsilon = parse_epsilon(request.form.get("epsilon") or 2.0)
+            except DPError as exc:
+                self._ctx["error"] = str(exc)
+                return
 
-            self._update_context({"selected_columns": True})
+            self._update_selected_columns(categorical, numerical)
+            df_noisy = self._add_noise(df, categorical, numerical, epsilon=epsilon)
+            self._save_dataframe(df_noisy)
+            # Every privacy action is audited: parameters and counts only, never a value or a column name.
+            audit.record("gdpr_noise_file", actor=g.user, action="update",
+                         after={"epsilon": epsilon, "categorical_columns": len(categorical),
+                                "numerical_columns": len(numerical), "range_from_data": True})
+            g.db.commit()
+
+            self._update_context({"selected_columns": True, "epsilon": epsilon,
+                                  "epsilon_total": epsilon * (len(categorical) + len(numerical))})
 
         except GenericExceptionHandler:
             raise

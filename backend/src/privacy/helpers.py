@@ -34,16 +34,29 @@ def add_laplace_noise(column, sensitivity, epsilon):
     return column + noise
 
 
-def add_noise_to_df(df, categorical_columns, numerical_columns, epsilon):
+def add_noise_to_df(df, categorical_columns, numerical_columns, epsilon, bounds=None):
     """
     Add noise to a DataFrame based on local differential privacy.
 
     Numerical columns receive Laplace noise; categorical columns receive
-    randomized response. Both mechanisms use the provided epsilon value.
+    randomized response. Both mechanisms use the provided epsilon value, for EACH column: the total privacy
+    loss of a record is epsilon times the number of columns (basic composition; Dwork and Roth 2014, Corollary 3.15).
+
+    ``bounds`` maps a numerical column to PUBLIC ``(low, high)`` bounds: the values are clipped to them and the
+    sensitivity is ``high - low``, which does not depend on the data, so the guarantee holds. Without bounds for a
+    column the sensitivity is taken from the data itself (``max - min``), the behaviour this function always had; that
+    range is not public, so the result is NOT differentially private in the formal sense. The dataset page
+    (``/gdpr/<id>/noise``) always uses public bounds.
     """
     noisy_df = df.copy()
+    bounds = bounds or {}
 
     for column in numerical_columns:
+        if column in bounds:
+            low, high = bounds[column]
+            values = df[column].clip(lower=low, upper=high)
+            noisy_df[column] = add_laplace_noise(values, high - low, epsilon)
+            continue
         sensitivity = df[column].max() - df[column].min()
         noisy_df[column] = add_laplace_noise(df[column], sensitivity, epsilon)
 
