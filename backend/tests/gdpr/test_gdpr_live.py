@@ -20,6 +20,8 @@ SITE = next(s for s in pfas.build().sites if s.name == "Harbourview Clinic")
 QI = ["birth_date", "postcode", "delivery_date"]
 KEY = "k" * 16 + "0123456789abcdef"
 GDPR_TABLES = ("_fd.gdpr_assessments", "_fd.gdpr_protections", "_fd.gdpr_noise_runs")
+BUDGET_IDS = []          # dataset ids the scenario enrolled: _fd.fl_epsilon_budget has no owner and no foreign key
+OWN_DATASETS = "SELECT id FROM _fd.metadata_tables WHERE owner_id = %s"
 
 
 def scenario(db, owner, tables, monkeypatch):
@@ -104,6 +106,7 @@ def scenario(db, owner, tables, monkeypatch):
         cur.execute("SELECT to_regclass('_fd.fl_epsilon_budget')")
         if cur.fetchone()[0]:
             for ds, total in ((made.dataset_id, 3.0), (std.dataset_id, 2.0)):
+                BUDGET_IDS.append(ds)
                 cur.execute("INSERT INTO _fd.fl_epsilon_budget (dataset_id, total_budget) VALUES (%s, %s) "
                             "ON CONFLICT (dataset_id) DO UPDATE SET total_budget = %s, spent = 0", (ds, total, total))
             db.commit()
@@ -138,6 +141,9 @@ def scenario(db, owner, tables, monkeypatch):
             db.rollback()
             original_gone = True
             chain_checked = True
+        else:
+            print("NOTE: _fd.fl_epsilon_budget does not exist here (the FL kernel SQL was not applied): "
+                  "the budget-chain part of the scenario is skipped; everything else runs.")
         released = dp.release_means({"bmi": ([float(r[pos["bmi"]]) for r in rows if r[pos["bmi"]] != ""], 10, 80)}, 1.0, len(rows))
         assert released[0].scale == pytest.approx(70 / (400 * 1.0)) and released[0].n == 400
         gstore.save_noise_run(cur, std.dataset_id, owner, 1.0, 1, True)
@@ -172,6 +178,12 @@ def test_gdpr_end_to_end_and_clean_up(app, monkeypatch):
                 for t in tables:
                     cur.execute(f'DROP TABLE IF EXISTS _fd."{t}"')
                 cur.execute("DELETE FROM _fd.plugin_audit WHERE actor = %s AND resource LIKE 'gdpr\\_%%'", (owner,))
+                # budgets first: they have no owner and no foreign key, so they would outlive a failed run
+                cur.execute("SELECT to_regclass('_fd.fl_epsilon_budget')")
+                if cur.fetchone()[0]:
+                    cur.execute(f"DELETE FROM _fd.fl_epsilon_budget WHERE dataset_id IN ({OWN_DATASETS})", (owner,))
+                    if BUDGET_IDS:
+                        cur.execute("DELETE FROM _fd.fl_epsilon_budget WHERE dataset_id = ANY(%s)", (list(BUDGET_IDS),))
                 cur.execute("DELETE FROM _fd.metadata_tables WHERE owner_id = %s", (owner,))
             db.commit()
         with db.cursor() as cur:
@@ -180,3 +192,10 @@ def test_gdpr_end_to_end_and_clean_up(app, monkeypatch):
                 assert cur.fetchone()[0] == 0, table
             cur.execute("SELECT count(*) FROM _fd.plugin_audit WHERE actor = %s", (owner,))
             assert cur.fetchone()[0] == 0
+            cur.execute("SELECT to_regclass('_fd.fl_epsilon_budget')")
+            if cur.fetchone()[0]:
+                cur.execute(f"SELECT count(*) FROM _fd.fl_epsilon_budget WHERE dataset_id IN ({OWN_DATASETS})", (owner,))
+                assert cur.fetchone()[0] == 0
+                cur.execute("SELECT count(*) FROM _fd.fl_epsilon_budget WHERE dataset_id = ANY(%s)", (list(BUDGET_IDS),))
+                assert cur.fetchone()[0] == 0                        # also the ones of datasets the scenario deleted itself
+        BUDGET_IDS.clear()

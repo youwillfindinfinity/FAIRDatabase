@@ -55,7 +55,7 @@ pk_resolve() {
         FAIRDB_PSEUDONYM_KEY="$(pk_read_raw "$1")"
         echo "  ${PK_NAME}: kept (value not shown)"
         local raw="$FAIRDB_PSEUDONYM_KEY"
-        if [[ "${raw:0:1}" == '"' && "$raw" == *[\$\`]* ]]; then
+        if [[ "${raw:0:1}" != "'" && "$raw" == *[\$\`]* ]]; then       # anything but single quotes lets the shell expand it
             echo "[WARN] ${PK_NAME} is double-quoted and contains \$ or a backtick; the shell may change it. Use single quotes." >&2
         fi
     else
