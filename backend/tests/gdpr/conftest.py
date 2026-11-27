@@ -7,6 +7,7 @@ import pytest
 os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
 
 import app as app_module
+from config import limiter
 from kernel import trace
 from src.auth import decorators
 from src.datasets.loader import CreatedDataset
@@ -39,6 +40,7 @@ def events():
 @pytest.fixture
 def ctx(monkeypatch):
     app = app_module.create_app()
+    limiter.reset()                         # the in-memory counters are shared by the whole test run
     app.config.update(TESTING=True, PROPAGATE_EXCEPTIONS=False)
     db = DB()
     monkeypatch.setattr(app_module, "get_db", lambda *a, **k: db)

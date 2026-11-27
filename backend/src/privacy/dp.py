@@ -102,6 +102,19 @@ def e_to_the(epsilon) -> float:
     return math.exp(epsilon)
 
 
+ERROR_TABLE_EPSILONS = (0.1, 0.2, 0.5, 1, 2, 3, 5, 7, 10)     # the same list the diagram's script draws
+
+
+def error_table(n, lo, hi, columns) -> list:
+    """``[(epsilon of the whole release, expected error)]`` for the diagram's text table; [] when the numbers are unusable
+    (the same formula as the drawing: the error of one column when epsilon is shared over ``columns``)."""
+    try:
+        lo, hi = parse_bounds(lo, hi)
+        return [(e, expected_error(n, lo, hi, e / max(int(columns), 1))) for e in ERROR_TABLE_EPSILONS]
+    except (DPError, TypeError, ValueError):
+        return []
+
+
 def laplace_noise(scale, rng=None) -> float:
     """One Laplace(0, scale) draw by the inverse CDF. ``rng`` needs a ``random()`` method returning a float in [0, 1);
     the default is the operating-system source."""

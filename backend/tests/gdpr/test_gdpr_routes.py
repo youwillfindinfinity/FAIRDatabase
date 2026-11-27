@@ -549,3 +549,34 @@ def test_the_result_page_says_not_computed_for_a_missing_p29_and_never_shows_zer
                                "rows_suppressed": 0, "classes": 40, "p29_before": None, "p29_after": None, "at": None}
     html = ctx.get("/gdpr/protected/99").get_data(as_text=True)
     assert "before not computed, after not computed" in html and "0.000" not in html
+
+
+@pytest.mark.parametrize("path, form", [
+    ("/gdpr/7/risk", {"qi": ["birth_date"], "k": "5"}),
+    ("/gdpr/7/protect", {"action": "preview"}),
+    ("/gdpr/7/preview", {"k": "5"}),
+    ("/gdpr/7/noise", {"action": "chart", "epsilon": "1", "col": ["bmi"], "lo__bmi": "10", "hi__bmi": "80"}),
+])
+def test_every_posting_gdpr_route_is_rate_limited_per_user_at_30_a_minute(ctx, path, form):
+    with ctx.session_transaction() as s:
+        s["user"] = USER
+    codes = [ctx.post(path, data=form).status_code for _ in range(32)]
+    assert 429 not in codes[:30] and codes[30:] == [429, 429]
+
+
+def test_reading_the_pages_is_not_counted_against_the_posting_limit(ctx):
+    codes = [ctx.get("/gdpr/7/noise").status_code for _ in range(35)]
+    assert 429 not in codes
+
+
+def test_the_noise_page_has_a_text_table_of_expected_error_against_epsilon_from_the_same_formula(ctx):
+    html = ctx.get("/gdpr/7/noise").get_data(as_text=True)
+    svg = re.search(r'<svg class="gd-noise"[^>]*>', html).group(0)
+    lo, hi = (float(re.search(rf'data-{k}="([-\d.]+)"', svg).group(1)) for k in ("lo", "hi"))
+    columns = int(re.search(r'data-columns="(\d+)"', svg).group(1))
+    table = re.search(r'<table class="gd-noise-table".*?</table>', html, re.S).group(0)
+    rows = re.findall(r"<tr><td>ε = ([\d.]+)</td><td>([\d.e+-]+)</td></tr>", table)
+    assert [e for e, _ in rows] == ["0.1", "0.2", "0.5", "1", "2", "3", "5", "7", "10"]
+    for e, v in rows:
+        assert float(v) == pytest.approx(gdpr_routes.dp.expected_error(400, lo, hi, float(e) / columns), rel=1e-3)
+    assert "<caption" in table and "scope=\"col\"" in table

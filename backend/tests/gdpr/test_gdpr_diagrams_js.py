@@ -44,3 +44,30 @@ def test_every_inline_script_of_the_gdpr_pages_is_valid_javascript(name, tmp_pat
         f.write_text(code, encoding="utf-8")
         r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, (name, r.stderr[:300])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_bind_noise_finds_the_bounds_of_a_column_whose_name_contains_quotes():
+    html = TEMPLATE.read_text(encoding="utf-8")
+    m = re.search(r"  function bindNoise\(svg, form\) \{.*?\n  \}\n", html, re.S)
+    assert m and "form.elements[" in m.group(0) and "[name='lo__" not in m.group(0)
+    script = num_source() + """
+    var seen = null;
+    function drawNoise(svg, p) { seen = p; }
+    """ + m.group(0) + """
+    var names = ["a'b", 'c"d', "e]f"];
+    names.forEach(function (name) {
+      var elements = {};
+      elements["lo__" + name] = {value: "1,5"}; elements["hi__" + name] = {value: "9"};
+      var form = {elements: elements, addEventListener: function () {},
+        querySelector: function (s) { return s === "#epsilon" ? {value: "2"} : null; },
+        querySelectorAll: function () { return [{checked: true, value: name}]; }};
+      var svg = {getAttribute: function (k) { return {"data-n": "400", "data-columns": "1", "data-epsilon": "1", "data-lo": "0", "data-hi": "1"}[k] || ""; },
+                 parentNode: {querySelector: function () { return null; }}};
+      bindNoise(svg, form);
+      console.log(JSON.stringify([seen.lo, seen.hi, seen.epsilon, seen.columns]));
+    });
+    """
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr[:300]
+    assert [json.loads(l) for l in out.stdout.splitlines()] == [[1.5, 9, 2, 1]] * 3

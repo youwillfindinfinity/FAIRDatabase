@@ -37,6 +37,15 @@
   <p class="gd-legend mb-0" data-f="text">Smaller ε means more noise and more privacy: one person's value can change the probability of any result by at most a factor of e<sup>ε</sup>
      (about <span data-f="factor">{{ "%.4g"|format(p.factor) }}</span> at ε = <span data-f="eps">{{ "%g"|format(p.epsilon) }}</span>). The error is the expected absolute distance between the noisy and the true value
      ({{ p.unit }}); with several columns ε is shared between them.</p>
+  {% if p.table %}
+  <details class="gd-legend" style="color:#111"><summary>The same numbers as a table</summary>
+    <table class="gd-noise-table" style="color:#111;border-collapse:collapse">
+      <caption style="color:#111;text-align:left">Expected absolute error of the noisy mean ({{ p.unit }}) at the starting bounds and row count</caption>
+      <thead><tr><th scope="col">ε (whole release)</th><th scope="col">Expected error</th></tr></thead>
+      <tbody>{% for e, v in p.table %}<tr><td>ε = {{ "%g"|format(e) }}</td><td>{{ "%.4g"|format(v) }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </details>
+  {% endif %}
 </figure>
 {% endmacro %}
 
@@ -102,7 +111,7 @@
         var chosen = Array.prototype.filter.call(form.querySelectorAll("input[name=col]"), function (c) { return c.checked; });
         p.columns = chosen.length;
         if (chosen.length) {
-          var name = chosen[0].value, lo = form.querySelector("[name='lo__" + name + "']"), hi = form.querySelector("[name='hi__" + name + "']");
+          var name = chosen[0].value, lo = form.elements["lo__" + name], hi = form.elements["hi__" + name];
           p.lo = lo ? parseFloat(String(lo.value).replace(",", ".")) : NaN; p.hi = hi ? parseFloat(String(hi.value).replace(",", ".")) : NaN;
           var title = svg.parentNode.querySelector("[data-f=title]");
           if (title) title.textContent = "Privacy against accuracy for the mean of " + name + " (" + p.n + " rows, bounds " + num(p.hi - p.lo) + " wide)";

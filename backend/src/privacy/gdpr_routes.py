@@ -15,6 +15,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 from werkzeug.exceptions import HTTPException
 
 from kernel import audit, trace
+from config import limiter
 from src.auth.decorators import login_required
 from src.auth.guest import register_post_purge_hook, register_purge_hook
 from src.dashboard.helpers import assert_can_modify_dataset
@@ -42,6 +43,10 @@ _log = logging.getLogger(__name__)
 routes = Blueprint("gdpr_routes", __name__)
 register_purge_hook(lambda cur, user_id: store.purge_owner_rows(cur, user_id))
 register_post_purge_hook(lambda cur, user_id: store.assert_owner_clear(cur, user_id))
+
+
+def _user_key():
+    return "gdpr:" + str(session.get("user") or request.remote_addr)
 
 
 def _page(template, status=200, **context):
@@ -203,6 +208,7 @@ def _risk(cur, source):
 
 @routes.route("/<int:dataset_id>/risk", methods=["GET", "POST"])
 @login_required(*ROLES)
+@limiter.limit("30 per minute", key_func=_user_key, methods=["POST"])
 def risk(dataset_id):
     return _guard(dataset_id, _risk)
 
@@ -368,12 +374,14 @@ def _preview(cur, source):
 
 @routes.post("/<int:dataset_id>/preview")
 @login_required(*ROLES)
+@limiter.limit("30 per minute", key_func=_user_key, methods=["POST"])
 def preview(dataset_id):
     return _guard(dataset_id, _preview, as_json=True)
 
 
 @routes.route("/<int:dataset_id>/protect", methods=["GET", "POST"])
 @login_required(*ROLES)
+@limiter.limit("30 per minute", key_func=_user_key, methods=["POST"])
 def protect(dataset_id):
     return _guard(dataset_id, _protect)
 
@@ -428,7 +436,7 @@ def _noise_diagram(n_rows, columns, chosen, bounds, epsilon):
         lo = hi = ""
         title = f"Privacy against accuracy for the mean of {first}"
     return dict(title=title, n=n_rows, lo=lo, hi=hi, columns=max(len(chosen), 1), epsilon=epsilon,
-                factor=dp.e_to_the(epsilon), fixed=False, unit="in the units of the column", form="gd-noise-form")
+                factor=dp.e_to_the(epsilon), table=dp.error_table(n_rows, lo, hi, max(len(chosen), 1)), fixed=False, unit="in the units of the column", form="gd-noise-form")
 
 
 def _noise(cur, source):
@@ -507,5 +515,6 @@ def _noise(cur, source):
 
 @routes.route("/<int:dataset_id>/noise", methods=["GET", "POST"])
 @login_required(*ROLES)
+@limiter.limit("30 per minute", key_func=_user_key, methods=["POST"])
 def noise(dataset_id):
     return _guard(dataset_id, _noise)
