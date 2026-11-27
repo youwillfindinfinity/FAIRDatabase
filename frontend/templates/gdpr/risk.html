@@ -43,6 +43,8 @@
        It is 0 as soon as one row is alone in its group, and a column whose values are all different (a measurement) makes the entropy part depend only on group size.</p>
   </div>
   {% endif %}
+  {% if protected_copy %}{% elif last %}<a href="{{ url_for('gdpr_routes.protect', dataset_id=source.id) }}" data-guide="gdpr-to-protect">Go on and protect them →</a>
+  {% else %}<span data-guide="gdpr-to-protect" aria-disabled="true" style="color:#111">Measure the risk first; then you can go on and protect them.</span>{% endif %}
 </div>
 {{ gd_scripts() }}
 {% endblock %}

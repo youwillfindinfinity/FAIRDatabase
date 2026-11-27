@@ -15,7 +15,8 @@
         <tr>
           <td>{{ d.main_table }}{% if d.is_version %} <small>(a copy)</small>{% endif %}</td>
           <td>
-            <a href="{{ url_for('gdpr_routes.risk', dataset_id=d.id) }}"{% if loop.first %} data-guide="gdpr-dataset"{% endif %}>Who is at risk</a>
+            <a href="{{ url_for('gdpr_routes.risk', dataset_id=d.id) }}"{% if loop.first %} data-guide="gdpr-dataset"{% endif %}>Who is at risk</a> ·
+            {% if protected.get(d.id) %} <a href="{{ url_for('gdpr_routes.protected', dataset_id=protected[d.id]) }}">Protected copy</a>{% endif %}
 </td>
         </tr>
       {% else %}

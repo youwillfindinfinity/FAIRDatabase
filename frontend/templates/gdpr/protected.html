@@ -1,0 +1,28 @@
+{% extends "dashboard/layout.html" %}
+{% from "gdpr/_diagrams.html" import people, gd_scripts %}
+{% block title %}GDPR · Protected copy{% endblock %}
+{% block content %}
+{% with step="protect" %}{% include "gdpr/_chrome.html" %}{% endwith %}
+<div class="gd">
+  <h1>Protected dataset</h1>
+  <p>This is a new dataset, linked to the one it was made from (dataset {{ found.source if found.source else "no longer available" }}), which was not changed.
+     <a href="{{ url_for('dashboard_routes.table_preview', table_name=source.table_name) }}">Preview the protected data</a>.</p>
+  <div class="gd-panel" data-guide="gdpr-result">
+    <p>Smallest group: <strong>{{ found.k_achieved }}</strong> (target {{ found.k_target }}). {{ found.rows_in - found.rows_suppressed }} of {{ found.rows_in }} rows kept,
+       {{ found.rows_suppressed }} removed. {{ found.classes }} groups.
+       P(29): before {% if found.p29_before is none %}not computed{% else %}{{ "%.3f"|format(found.p29_before) }}{% endif %}, after {% if found.p29_after is none %}not computed{% else %}{{ "%.3f"|format(found.p29_after) }}{% endif %}.</p>
+    <table>
+      <thead><tr><th>Column</th><th>What was done</th></tr></thead>
+      <tbody>
+      {% for p in found.plan %}<tr><td><code style="color:#111">{{ p.column }}</code></td><td>{{ p.text }}</td></tr>{% endfor %}
+      {% for c in found.dropped %}{% if c not in found.plan|map(attribute="column") %}<tr><td><code style="color:#111">{{ c }}</code></td><td>removed (identifies people on its own)</td></tr>{% endif %}{% endfor %}
+      </tbody>
+    </table>
+    {{ people("After protection", view, "After protection", "gd-after") }}
+    <p class="gd-note">Every group of quasi-identifier values is shared by at least {{ found.k_achieved }} rows. Measurement columns were not changed, so this does not protect against someone who already knows a person's measurements.</p>
+    <p class="gd-note" id="gd-pseudonymised">This copy is still pseudonymised personal data under the GDPR, not anonymous: the patient key is kept so that the copy can still be linked to the other versions of the dataset.</p>
+  </div>
+  <a href="{{ url_for('gdpr_routes.index') }}">Back to the list</a>
+</div>
+{{ gd_scripts() }}
+{% endblock %}

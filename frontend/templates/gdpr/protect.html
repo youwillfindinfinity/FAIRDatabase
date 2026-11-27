@@ -1,0 +1,102 @@
+{% extends "dashboard/layout.html" %}
+{% from "gdpr/_diagrams.html" import people, gd_scripts %}
+{% block title %}GDPR · Protect{% endblock %}
+{% block content %}
+{% with step="protect" %}{% include "gdpr/_chrome.html" %}{% endwith %}
+<div class="gd">
+  <h1>Protect them</h1>
+  <p>Generalise the quasi-identifiers (a date becomes a year or a 5- or 10-year band, a postcode loses characters) and remove the rows that
+     still stand out, until every combination is shared by at least k rows. Columns that identify people on their own (names) are left out of the
+     protected copy. The result is a <strong>new dataset</strong> linked to this one; this dataset is not changed and the patient keys are kept exactly.
+     Measurement columns are copied as they are: k-anonymity protects against looking someone up by the quasi-identifiers, not against someone who already knows a measurement.</p>
+  {% if errors %}<div class="gd-alert" role="alert"><strong>Nothing was created.</strong><ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if message %}<div class="gd-alert" role="alert">{{ message }}</div>{% endif %}
+  <form method="post" id="gd-plan-form" action="{{ url_for('gdpr_routes.protect', dataset_id=source.id) }}"
+        data-preview-url="{{ url_for('gdpr_routes.preview', dataset_id=source.id) }}">{{ csrf_input() }}
+    {% for c in qi %}<input type="hidden" name="qi" value="{{ c }}">{% endfor %}
+    {% for c in sensitive %}<input type="hidden" name="sensitive" value="{{ c }}">{% endfor %}
+    {% if qi %}
+    <div class="gd-panel">
+      <p><label for="k">Smallest group size (k)</label>
+         <select id="k" name="k">{% for choice in k_choices %}<option value="{{ choice }}" {% if choice == k %}selected{% endif %}>{{ choice }}</option>{% endfor %}</select>
+         &nbsp; <label for="max_suppress">Rows that may be removed</label>
+         <select id="max_suppress" name="max_suppress">{% for p in suppress_choices %}<option value="{{ p }}" {% if p == percent %}selected{% endif %}>up to {{ p }}%</option>{% endfor %}</select>
+         <button type="submit" name="action" value="suggest" class="btn btn-secondary-custom btn-sm" data-guide="gdpr-suggest">Suggest a plan</button></p>
+    </div>
+    {% endif %}
+    {% if rows_view %}
+    <div class="gd-panel" data-guide="gdpr-plan">
+      <h2 style="font-size:1.1rem">The plan</h2>
+      <table>
+        <thead><tr><th>Column</th><th>Kind</th><th>What to do with it</th></tr></thead>
+        <tbody>
+        {% for r in rows_view %}
+          <tr><td><code style="color:#111">{{ r.column }}</code></td><td>{{ r.kind }}</td>
+            <td><select name="level__{{ r.column }}" aria-label="Level for {{ r.column }}">
+              {% for i, t in r.steps %}<option value="{{ i }}" {% if i == r.level %}selected{% endif %}>{{ t }}</option>{% endfor %}
+            </select></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if suggestion %}<p class="gd-note mb-0">Suggested from {{ suggestion.tried }} combinations: fewest removed columns first, then the least information lost, then the fewest rows removed.</p>{% endif %}
+      {% if keep_all_rows %}
+      <details><summary style="color:#111">What would it cost to keep every column?</summary>
+        <p class="mb-0">{% for r in keep_all_rows %}<code style="color:#111">{{ r.column }}</code>: {{ r.text }}{% if not loop.last %}; {% endif %}{% endfor %}.
+           That removes {{ suggestion.keep_all_evaluation.suppressed }} of {{ rows_total }} rows ({{ "%.0f"|format(100 * suggestion.keep_all_evaluation.suppressed / rows_total) }}%).</p>
+      </details>
+      {% endif %}
+    </div>
+    <div class="gd-panel" data-guide="gdpr-before-after">
+      <h2 style="font-size:1.1rem">Before and after</h2>
+      {{ people("Before", before_view, "Before protection", "gd-before") }}
+      {{ people("After (rows kept)", after_view, "After protection", "gd-after") }}
+      <p id="gd-after-text" aria-live="polite">With these choices <strong>{{ evaluation.kept }}</strong> of {{ rows_total }} rows are kept and <strong>{{ evaluation.suppressed }}</strong>
+         ({{ "%.0f"|format(100 * evaluation.suppressed / rows_total) }}%) are removed. Smallest group afterwards: <strong>{{ evaluation.k }}</strong>
+         {% if evaluation.k >= k %}(reaches k = {{ k }}){% else %}<strong>(does not reach k = {{ k }})</strong>{% endif %}.</p>
+    </div>
+    <button type="submit" name="action" value="preview" class="btn btn-secondary-custom" data-guide="gdpr-preview">Preview these choices</button>
+    <button type="submit" name="action" value="create" class="btn btn-primary-custom" id="gd-create" data-guide="gdpr-create">Create the protected dataset</button>
+    {% else %}
+    <div class="gd-panel" data-guide="gdpr-plan"><p class="mb-0">The plan appears here once quasi-identifiers are chosen: measure the risk first.</p></div>
+    <div class="gd-panel" data-guide="gdpr-before-after"><p class="mb-0">The before and after pictures appear with the plan.</p></div>
+    <button type="button" class="btn btn-primary-custom" disabled aria-disabled="true" data-guide="gdpr-create">Create the protected dataset</button>
+    {% endif %}
+  </form>
+  <p class="mt-3"><a href="{{ url_for('gdpr_routes.risk', dataset_id=source.id) }}">← Back to the risk</a></p>
+</div>
+{{ gd_scripts() }}
+<script>
+(function () {
+  var form = document.getElementById("gd-plan-form"), fig = document.getElementById("gd-after"), text = document.getElementById("gd-after-text");
+  if (!form) return;
+  var create = document.getElementById("gd-create"), createLabel = create ? create.textContent : "";
+  form.addEventListener("submit", function (e) {                 // a second click on Create must not make a second copy
+    var b = e.submitter;
+    if (b && b.value === "create") setTimeout(function () { b.disabled = true; b.textContent = "Creating\u2026"; }, 0);
+  });
+  window.addEventListener("pageshow", function (e) {             // Back from the result page: the page comes from the cache with Create disabled
+    if (e.persisted && create) { create.disabled = false; create.textContent = createLabel; }
+  });
+  if (!fig || !text || !window.fetch || !window.FormData) return;
+  var timer = null, seq = 0, pending = null;
+  function run() {
+    if (pending && window.AbortController) pending.abort();     // only the latest choice is answered
+    pending = window.AbortController ? new AbortController() : null;
+    var fd = new FormData(form); fd.delete("action"); var mine = ++seq;
+    var opts = {method: "POST", body: fd, credentials: "same-origin", headers: {"Accept": "application/json"}};
+    if (pending) opts.signal = pending.signal;
+    fetch(form.getAttribute("data-preview-url"), opts)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (mine !== seq) return;
+        if (j.error) { text.textContent = j.error; return; }
+        GD.updatePeople(fig, j.people); text.textContent = j.text;
+      })
+      .catch(function (err) { if (mine === seq && !(err && err.name === "AbortError")) text.textContent = "The picture could not be updated. Press Preview these choices."; });
+  }
+  Array.prototype.forEach.call(form.querySelectorAll("select[name^='level__'], #k, #max_suppress"), function (s) {
+    s.addEventListener("change", function () { clearTimeout(timer); timer = setTimeout(run, 300); });
+  });
+})();
+</script>
+{% endblock %}

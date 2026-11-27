@@ -27,6 +27,8 @@ from .identifiers import detect_identifier_columns
 ROLES = ("admin", "curator", "tester")
 UNAVAILABLE = "GDPR protection is not set up on this database yet; ask an admin."
 TRY_AGAIN = "Something went wrong. Please try again; if it keeps happening, ask an admin."
+NO_ROWS = "This dataset has no rows to protect or release."
+TOO_BIG = "This dataset is too large to protect here (at most 20,000 rows)."
 K_CHOICES = (2, 3, 5, 10, 20)
 SUPPRESS_CHOICES = (0, 5, 10, 20, 35)       # percent of the rows that may be removed
 DEFAULT_K = 5
@@ -199,3 +201,189 @@ def _risk(cur, source):
 @login_required(*ROLES)
 def risk(dataset_id):
     return _guard(dataset_id, _risk)
+
+
+# ---- 2. protect them -----------------------------------------------------------------------------------------
+
+def _protect_inputs(cur, source):
+    patient_col, header, patients, rows = store.read(cur, source, g.user)
+    classes = classify(header, rows)
+    last = store.last_assessment(cur, source["id"], g.user)
+    if request.method == "POST":
+        qi, sensitive, k, errors = _selection(request.form, header, classes, patient_col)
+    else:
+        qi, sensitive, k = _defaults(header, classes, last)
+        errors = [] if qi else ["Measure the risk first, or choose quasi-identifiers on the risk page."]
+    return patient_col, header, patients, rows, classes, qi, sensitive, k, list(errors)
+
+
+def _plan_columns(header, rows, qi):
+    pos = {c: i for i, c in enumerate(header)}
+    cols = {c: [r[pos[c]] for r in rows] for c in qi}
+    kinds = {c: generalise.guess_kind(c, cols[c]) for c in qi}
+    return cols, kinds
+
+
+def _level_rows(qi, kinds, levels):
+    return [dict(column=c, kind=kinds[c], level=levels[c], text=generalise.level_text(kinds[c], levels[c]),
+                 steps=[(i, t) for i, t in enumerate(generalise.LEVEL_TEXT[kinds[c]])]) for c in qi]
+
+
+def _levels_from_form(form, qi, kinds):
+    """Levels the user chose, each clamped to its ladder; a missing or bad value means "removed"."""
+    out = {}
+    for c in qi:
+        try:
+            v = int(str(form.get(f"level__{c}", "")).strip())
+        except ValueError:
+            v = generalise.removed_level(kinds[c])
+        out[c] = min(max(v, 0), generalise.removed_level(kinds[c]))
+    return out
+
+
+def _after_risk(cols, kinds, levels, k, rows_count):
+    out, keep, ev, normal = generalise.apply_levels(cols, kinds, levels, k)
+    names = list(out)
+    kept_rows = [list(t) for t, kp in zip(zip(*[out[c] for c in names]), keep) if kp] if names else []
+    after = risk_module.assess(kept_rows, list(range(len(names))), k) if kept_rows and names else None
+    return out, keep, ev, normal, after
+
+
+def _protect(cur, source):
+    link = std_store.version_row(cur, source["id"])
+    if link and link[1] == "protected":
+        flash("This is already a protected copy. Protect the dataset it was made from instead.", "info")
+        return redirect(url_for("gdpr_routes.protected", dataset_id=source["id"]))
+    patient_col, header, patients, rows, classes, qi, sensitive, k, errors = _protect_inputs(cur, source)
+    action = (request.form.get("action") or "suggest") if request.method == "POST" else "suggest"
+    percent = _int_choice(request.form.get("max_suppress"), SUPPRESS_CHOICES, DEFAULT_SUPPRESS)
+    state = dict(source=source, header=header, classes=classes, qi=qi, sensitive=sensitive, k=k, k_choices=K_CHOICES,
+                 percent=percent, suppress_choices=SUPPRESS_CHOICES, errors=errors, message=None, levels=None,
+                 evaluation=None, after=None, keep_all=None, before=None, suggestion=None)
+    if not rows:
+        raise store.GdprProblem(NO_ROWS)
+    if len(rows) > generalise.MAX_ROWS:
+        raise store.GdprProblem(TOO_BIG)
+    if errors:
+        return _page("gdpr/protect.html", 400 if request.method == "POST" else 200, **state, rows_total=len(rows))
+    cols, kinds = _plan_columns(header, rows, qi)
+    pos = {c: i for i, c in enumerate(header)}
+    state["before"] = risk_module.assess(rows, [pos[c] for c in qi], k)
+    state["rows_total"] = len(rows)
+    if action == "suggest":
+        suggestion = generalise.suggest(cols, kinds, k, percent / 100)
+        state["suggestion"] = suggestion
+        if suggestion is None:
+            state["message"] = ("No plan within that suppression limit keeps any rows. Allow more suppression or "
+                                "choose fewer quasi-identifiers.")
+            state["levels"] = {c: max(generalise.removed_level(kinds[c]) - 1, 0) for c in qi}
+        else:
+            state["levels"] = suggestion.levels
+            state["keep_all"] = suggestion.keep_all
+        levels = state["levels"]
+    else:
+        levels = _levels_from_form(request.form, qi, kinds)
+        state["levels"] = levels
+    out, keep, ev, normal, after = _after_risk(cols, kinds, levels, k, len(rows))
+    kept_view = after or risk_module.Risk(rows=0, classes=0, k=0, unique=0, at_risk=0, k_target=k, histogram=())
+    state.update(evaluation=ev, after=after, kinds=kinds, rows_view=_level_rows(qi, kinds, levels),
+                 keep_all_rows=_level_rows(qi, kinds, state["keep_all"]) if state["keep_all"] else None,
+                 before_view=risk_module.people_view(state["before"]),
+                 after_view=risk_module.people_view(kept_view, suppressed=ev.suppressed))
+    if action != "create":
+        return _page("gdpr/protect.html", 200, **state)
+    if ev.kept == 0 or ev.k < k:
+        state["errors"] = ["These choices leave no rows in groups of at least "
+                           f"{k}. Generalise more or allow more suppression."]
+        return _page("gdpr/protect.html", 400, **state)
+    direct = set(classes["direct"])
+    removed = {c for c in qi if normal[c] >= generalise.removed_level(kinds[c])}
+    out_columns = [c for c in header if c not in direct and c not in removed]
+    quasi_out = [c for c in qi if c not in removed]
+    keep_index = [i for i, kp in enumerate(keep) if kp]
+    table = []
+    for i in keep_index:
+        table.append([out[c][i] if c in out else rows[i][pos[c]] for c in out_columns])
+    plan = [dict(column=c, kind=kinds[c], level=int(normal[c]), text=generalise.level_text(kinds[c], normal[c])) for c in qi]
+    again = store.existing_protection(cur, source["id"], g.user, plan, k, sensitive)
+    if again is not None:                      # a second click, or the same choices again: the copy is already there
+        g.db.commit()
+        flash("A protected copy with exactly this plan already exists; here it is.", "info")
+        return redirect(url_for("gdpr_routes.protected", dataset_id=again))
+    sens_out = [c for c in sensitive if c in out_columns]
+    last = store.last_assessment(cur, source["id"], g.user)
+    if last and last["qi"] == list(qi) and last["sensitive"] == list(sensitive) and last["rows"] == len(rows):
+        p29_before = last["p29"]               # the measurement of these very choices: not computed a second time
+    else:
+        p29_before = risk_module.p29(header, rows, qi, sensitive)
+    p29_after = risk_module.p29(out_columns, table, quasi_out, sens_out) if quasi_out else None
+    made = store.create_protected(
+        cur, owner_id=g.user, source=source, patient_col=patient_col, header=out_columns, rows=table, patients=patients,
+        keep=keep, plan=plan, dropped=sorted(direct | removed), k_target=k, k_achieved=int(ev.k), classes=ev.classes,
+        p29_before=p29_before, p29_after=p29_after, sensitive=sensitive)
+    audit.record("gdpr_protect", actor=g.user, action="create",
+                 after={"dataset_id": source["id"], "protected_dataset_id": made.dataset_id, "rows_in": len(rows),
+                        "rows_suppressed": ev.suppressed, "k_target": k, "k_achieved": int(ev.k),
+                        "levels": [int(normal[c]) for c in qi], "dropped_columns": len(direct | removed)})
+    g.db.commit()
+    _emit("gdpr.k_anonymity_reached",
+          f"You protected the dataset: every combination of quasi-identifiers is now shared by at least {int(ev.k)} rows "
+          f"({ev.suppressed} of {len(rows)} rows were removed).",
+          {"dataset_id": made.dataset_id, "k": int(ev.k)})
+    flash("The protected copy is created. The original and the standardised copy are unchanged.", "info")
+    return redirect(url_for("gdpr_routes.protected", dataset_id=made.dataset_id))
+
+
+def _preview(cur, source):
+    """Counts only, for diagram 2: what the chosen levels would leave. POST with the page's CSRF token; changes nothing.
+
+    No row, no value and no column name goes back: numbers and one fixed sentence."""
+    link = std_store.version_row(cur, source["id"])
+    if link and link[1] == "protected":
+        return jsonify({"error": "This is already a protected copy."}), 400
+    patient_col, header, _, rows = store.read(cur, source, g.user)
+    if not rows:
+        return jsonify({"error": NO_ROWS}), 400
+    classes = classify(header, rows)
+    qi, _, k, errors = _selection(request.form, header, classes, patient_col)
+    if errors:
+        return jsonify({"error": errors[0]}), 400
+    cols, kinds = _plan_columns(header, rows, qi)
+    levels = _levels_from_form(request.form, qi, kinds)
+    _, keep, ev, _, after = _after_risk(cols, kinds, levels, k, len(rows))
+    n = len(rows)
+    kept_view = after or risk_module.Risk(rows=0, classes=0, k=0, unique=0, at_risk=0, k_target=k, histogram=())
+    view = risk_module.people_view(kept_view, suppressed=int(ev.suppressed))
+    view.pop("histogram")
+    reaches = bool(ev.kept and ev.k >= k)
+    text = (f"With these choices {int(ev.kept)} of {n} rows are kept and {int(ev.suppressed)} "
+            f"({round(100 * ev.suppressed / n)}%) are removed. Smallest group afterwards: {int(ev.k)} "
+            f"({'reaches' if reaches else 'does not reach'} k = {k}).")
+    return jsonify({"people": view, "text": text, "reaches": reaches})
+
+
+@routes.post("/<int:dataset_id>/preview")
+@login_required(*ROLES)
+def preview(dataset_id):
+    return _guard(dataset_id, _preview, as_json=True)
+
+
+@routes.route("/<int:dataset_id>/protect", methods=["GET", "POST"])
+@login_required(*ROLES)
+def protect(dataset_id):
+    return _guard(dataset_id, _protect)
+
+
+@routes.get("/protected/<int:dataset_id>")
+@login_required(*ROLES)
+def protected(dataset_id):
+    def show(cur, source):
+        found = store.protection(cur, source["id"], g.user)
+        if found is None:
+            abort(404)
+        after = risk_module.Risk(rows=found["rows_in"] - found["rows_suppressed"], classes=found["classes"],
+                                 k=found["k_achieved"], unique=0, at_risk=0, k_target=found["k_target"],
+                                 histogram=())
+        return _page("gdpr/protected.html", source=source, found=found, after=after,
+                     view=risk_module.people_view(after, suppressed=found["rows_suppressed"]), levels=generalise.LEVEL_TEXT)
+    return _guard(dataset_id, show)
