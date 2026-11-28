@@ -26,8 +26,25 @@ class TestTabularMLP:
         x = torch.randn(5, 4)
         out = model(x)
         assert out.shape == (5, 3)
-        # Softmax output must sum to 1 per row
-        assert torch.allclose(out.sum(dim=1), torch.ones(5), atol=1e-5)
+        # the network returns LOGITS (CrossEntropyLoss applies the softmax itself): rows do not sum to 1 in general
+        assert not torch.allclose(out.sum(dim=1), torch.ones(5), atol=1e-3)
+        assert not any(isinstance(m, torch.nn.Softmax) for m in model.net)
+
+    def test_probabilities_come_from_predict_proba_and_sum_to_one(self):
+        from plugins.horizontal_fl.engine import predict_proba
+        model = TabularMLP(input_dim=4, hidden_dims=[16], output_dim=3, task="classification")
+        p = predict_proba(model, np.random.randn(5, 4).astype(np.float32))
+        np.testing.assert_allclose(p.sum(axis=1), 1.0, atol=1e-5)
+
+    def test_classification_learns_a_separable_problem_on_logits(self):
+        from plugins.horizontal_fl.engine import predict_proba
+        rng = np.random.default_rng(0)
+        X = rng.standard_normal((200, 2)).astype(np.float32)
+        y = (X[:, 0] > 0).astype(np.float32)
+        model = TabularMLP(input_dim=2, hidden_dims=[8], output_dim=2, task="classification")
+        w, _ = local_train_fedprox(model, get_flat_weights(model), X, y, epochs=300, lr=0.1, mu=0.0, task="classification")
+        set_flat_weights(model, w)
+        assert (predict_proba(model, X).argmax(axis=1) == y).mean() > 0.9
 
 
 class TestFlatWeights:

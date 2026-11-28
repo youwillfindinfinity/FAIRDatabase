@@ -9,10 +9,16 @@ Implements:
 - dirichlet_partition: Dirichlet(α) non-IID data partitioning — handles both discrete labels
   and continuous regression targets (via quantile binning)
 
-Scientific references:
-- FedProx: Li et al., "Federated Optimization in Heterogeneous Networks" (ICLR 2020)
-- Dirichlet non-IID: Yurochkin et al., "Bayesian Nonparametric Federated Learning" (ICML 2019)
-- DP-FL: McMahan et al., "Learning Differentially Private Recurrent Language Models" (ICLR 2018)
+Scientific references (titles, venues and identifiers checked online):
+- FedAvg: McMahan et al., "Communication-Efficient Learning of Deep Networks from Decentralized Data", AISTATS 2017
+  (PMLR 54), arXiv:1602.05629
+- FedProx: Li et al., "Federated Optimization in Heterogeneous Networks", MLSys 2020, arXiv:1812.06127
+- DP-FL (clip each client's update, add Gaussian noise once to the sum): McMahan et al., "Learning Differentially Private
+  Recurrent Language Models", ICLR 2018, arXiv:1710.06963
+- Dirichlet(alpha) label partition, a simulation knob for non-IID clients: Hsu, Qi and Brown, "Measuring the Effects of
+  Non-Identical Data Distribution for Federated Visual Classification", arXiv:1909.06335 (they draw each client's class
+  proportions from a Dirichlet and vary alpha). The earlier docstring credited Yurochkin et al. 2019 (ICML) with the idea;
+  the paper only uses a Dirichlet partition (alpha 0.5) in its experiments, so it is not cited as the source.
 """
 from __future__ import annotations
 
@@ -36,13 +42,20 @@ class TabularMLP(nn.Module):
             layers.append(nn.Linear(dims[i], dims[i + 1]))
             layers.append(nn.ReLU())
         layers.append(nn.Linear(dims[-1], output_dim))
-        if task == "classification":
-            layers.append(nn.Softmax(dim=-1))
+        # No softmax layer: for classification the network returns LOGITS, which is what ``nn.CrossEntropyLoss`` expects
+        # (it applies log-softmax itself; an extra Softmax here made it apply softmax twice). Use ``predict_proba``.
         self.net = nn.Sequential(*layers)
         self.task = task
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
+
+
+def predict_proba(model: nn.Module, X: np.ndarray) -> np.ndarray:
+    """Class probabilities of a classification model (softmax of its logits), as a numpy array."""
+    model.eval()
+    with torch.no_grad():
+        return torch.softmax(model(torch.FloatTensor(X)), dim=-1).numpy()
 
 
 def get_flat_weights(model: nn.Module) -> np.ndarray:
@@ -172,8 +185,10 @@ def fedprox_aggregate(
     The caller adds the returned aggregated delta back to global_weights:
         new_global = old_global + fedprox_aggregate(deltas, sizes)
 
-    This is the correct DP-FL protocol: noise is added to deltas before this
-    call, bounding the sensitivity to client_size-weighted mean update norms.
+    This function is the plain (non-private) weighted mean. The private path does
+    NOT use it: ``dp_round.dp_aggregate`` clips each delta, sums, adds the Gaussian
+    noise once and divides by the number of sites, with EQUAL weights (a weight that
+    depends on a site's patient count would make the sensitivity depend on data).
     """
     total = sum(client_sizes)
     result = np.zeros_like(client_deltas[0], dtype=np.float64)
@@ -209,7 +224,7 @@ def dirichlet_partition(
       Low  α (e.g. 0.1) → highly non-IID (each client sees few bins)
       High α (e.g. 100) → near-IID distribution
 
-    Reference: Yurochkin et al., ICML 2019 (§3.2).
+    A simulation knob, not a privacy mechanism.
     """
     rng = np.random.default_rng(seed)
 
