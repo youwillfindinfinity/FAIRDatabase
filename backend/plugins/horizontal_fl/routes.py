@@ -599,9 +599,7 @@ def run_simulation(task_id):
         # Compute validation loss on held-out set (global convergence monitor)
         val_loss = eval_loss(model, global_weights, X_val, y_val, task=ml_task)
 
-        eps_spent = compute_epsilon_spent(
-            noise_multiplier=noise_mult, delta=dp_delta, rounds_done=rnd
-        )
+        eps_spent = dp_round.central_epsilon_after(noise_mult, dp_delta, rnd)
 
         fl_db.store_aggregated_weights(
             g.db, task_id, rnd,
