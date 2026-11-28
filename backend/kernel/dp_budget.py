@@ -59,6 +59,15 @@ def consume_epsilon_guarded(conn, dataset_id: str, amount: float) -> bool:
     Returns ``True`` if the amount was consumed (or no budget row exists, i.e.
     enforcement not configured), ``False`` if the budget is exhausted — in
     which case nothing is deducted.
+
+    KNOWN LIMITS (kept for the tasks that are not bound to a dataset and for the
+    vertical plugin): it refuses only when ``spent >= total``, so ONE call can
+    overshoot the total by up to ``amount``; it works on one dataset id, so a
+    copy of a dataset (standardised, protected) has a budget of its own and the
+    same people can be charged twice; a missing row means "allowed"; and it
+    commits the caller's connection. For a task bound to a dataset use
+    ``kernel.gdpr.charge_budgets`` (every budget in the chain of versions,
+    atomic, ``spent + amount <= total``) and treat "nothing enrolled" as refused.
     """
     with conn.cursor() as cur:
         cur.execute(

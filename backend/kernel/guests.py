@@ -12,6 +12,7 @@ from src.auth import tester as _tester
 from src.auth.guest import is_guest_account, is_tester, register_purge_hook as on_purge
 from src.auth.tester import (
     tester_arch_error,
+    tester_budget_error,
     tester_cap_error,
     tester_task_limit_error,
     tester_task_types_error,
@@ -30,6 +31,6 @@ def is_already_tester(user_id) -> bool:
 
 __all__ = [
     "is_already_tester", "is_guest_account", "is_tester", "on_purge", "promote_to_tester",
-    "tester_arch_error", "tester_cap_error", "tester_task_limit_error",
+    "tester_arch_error", "tester_budget_error", "tester_cap_error", "tester_task_limit_error",
     "tester_task_types_error",
 ]

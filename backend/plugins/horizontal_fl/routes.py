@@ -29,8 +29,8 @@ from flask import (
     session,
 )
 
-from kernel import dp_budget
 from kernel import env as kernel_env
+from kernel import gdpr as kgdpr
 from kernel.auth import login_required
 from kernel.guests import on_purge, tester_arch_error, tester_cap_error, tester_task_limit_error
 from kernel.rbac import assert_can_modify_dataset
@@ -38,11 +38,9 @@ from kernel.crypto import decrypt_weights
 from kernel.privacy import (
     add_gaussian_noise_dp,
     clip_gradients,
-    compute_epsilon_spent,
-    compute_noise_multiplier,
 )
 
-from . import db as fl_db
+from . import db as fl_db, dp_round
 
 routes = Blueprint("horizontal_fl_routes", __name__)
 on_purge(fl_db.purge_user_tasks)
@@ -104,6 +102,22 @@ def federated_ui():
 
 # ── Task endpoints ─────────────────────────────────────────────────────────────
 
+def _arch_problem(arch):
+    """A fixed sentence when ``model_arch`` would size the simulation beyond sane bounds, for EVERY role (the tester caps come first
+    and say more): at most 8 hidden layers of at most 1,024 units, an input of at most 5,000 and an output of at most 1,000.
+    Only whole numbers are bounded here; other shapes keep the behaviour they always had (a curator is not refused for them)."""
+    if not isinstance(arch, dict):
+        return None
+    big = lambda v, hi: isinstance(v, int) and not isinstance(v, bool) and v > hi
+    dims = arch.get("hidden_dims")
+    if isinstance(dims, list) and (len(dims) > 8 or any(big(d, 1024) for d in dims)):
+        return "hidden_dims may have at most 8 layers of at most 1024 units."
+    for key, bound in (("input_dim", 5000), ("output_dim", 1000)):
+        if big(arch.get(key), bound):
+            return f"{key} may be at most {bound}."
+    return None
+
+
 @routes.route("/tasks", methods=["POST"])
 @login_required("admin", "curator", "tester")
 def create_task():
@@ -125,6 +139,7 @@ def create_task():
     cap_error = (
         tester_cap_error(g.role, rounds=rounds_total, clients=sim_n_clients)
         or tester_arch_error(g.role, model_arch)
+        or _arch_problem(model_arch)
         or tester_task_limit_error(g.role, g.db, g.user)
     )
     if cap_error:
@@ -155,9 +170,9 @@ def create_task():
         except PermissionError:
             return jsonify({"error": "dataset not found"}), 404
 
-    noise_mult = compute_noise_multiplier(
-        epsilon=dp_epsilon, delta=dp_delta, rounds=rounds_total
-    )
+    # The server adds the noise to the SUM of the clients' clipped updates and sees them un-noised, and replacing one patient moves
+    # a client's update by up to 2C: the multiplier on C is twice the plain Gaussian's (see dp_round).
+    noise_mult = dp_round.central_noise_multiplier(dp_epsilon, dp_delta, rounds_total)
 
     task_id = fl_db.create_task(
         g.db,
@@ -334,8 +349,13 @@ def submit_gradients(task_id, round_n):
     # budget enforcement by omitting/altering dataset_id.
     dataset_id = task.get("dataset_id")
     if dataset_id:
-        budget = dp_budget.get_epsilon_budget(g.db, dataset_id)
-        if budget and (budget["spent"] >= budget["total_budget"]):
+        # Every budget in the chain of versions of the dataset counts, and no enrolled budget at all means NOT allowed
+        # (the legacy rule "no row means allowed" was for tasks without a dataset).
+        with g.db.cursor() as cur:
+            chain = kgdpr.lineage_budgets(cur, dataset_id, task.get("created_by"))
+        if not chain:
+            return jsonify({"error": "No privacy budget is set for this dataset"}), 403
+        if any(b["remaining"] <= 0 for b in chain):
             return jsonify({"error": "Epsilon budget exhausted for this dataset"}), 403
 
     # Bind this submission to a distinct client for real-FL tasks: a client
@@ -401,21 +421,23 @@ def submit_gradients(task_id, round_n):
         aggregated = np.nan_to_num(
             noised_sum / new_count, nan=0.0, posinf=0.0, neginf=0.0
         ).tolist()
-        eps_spent = compute_epsilon_spent(
-            noise_multiplier=noise_mult,
-            delta=float(task["dp_delta"]),
-            rounds_done=int(task["rounds_done"]) + 1,
-        )
+        # The composed epsilon for replacing one patient (sensitivity 2C, see dp_round) and what THIS round adds to it. The earlier
+        # code charged the cumulative value every round, which is about 6.8 times the epsilon of a 10-round run.
+        dp_delta = float(task["dp_delta"])
+        eps_spent = dp_round.central_epsilon_after(noise_mult, dp_delta, int(task["rounds_done"]) + 1)
+        eps_round = dp_round.central_epsilon_increment(noise_mult, dp_delta, int(task["rounds_done"]) + 1)
 
-        # Atomically check-and-consume the budget BEFORE persisting the round,
-        # under a row lock, so concurrent final submissions cannot overspend.
-        if dataset_id and not dp_budget.consume_epsilon_guarded(
-            g.db, dataset_id, eps_spent
-        ):
-            return (
-                jsonify({"error": "Epsilon budget exhausted for this dataset"}),
-                403,
-            )
+        # Charge every budget in the dataset's chain, atomically and BEFORE persisting the round: all or none. The
+        # transaction is committed together with the round by store_aggregated_weights.
+        if dataset_id:
+            with g.db.cursor() as cur:
+                charged = kgdpr.charge_budgets(cur, dataset_id, task.get("created_by"), eps_round)
+            if not charged:
+                g.db.rollback()
+                return (
+                    jsonify({"error": "Epsilon budget exhausted for this dataset"}),
+                    403,
+                )
 
         fl_db.store_aggregated_weights(g.db, task_id, round_n,
                                         aggregated, eps_spent, None)
@@ -432,7 +454,9 @@ def submit_gradients(task_id, round_n):
             )
         g.db.commit()
 
-    return jsonify({"status": "accepted", "round": round_n, "clients": new_count}), 200
+    return jsonify({"status": "accepted", "round": round_n, "clients": new_count,
+                    "privacy_note": "Central noise: the server sees every client's un-noised clipped update, so the epsilon holds only "
+                                    "if the server is trusted. It is the epsilon for replacing one patient (sensitivity 2C)."}), 200
 
 
 @routes.route("/tasks/<task_id>/model", methods=["GET"])

@@ -13,7 +13,7 @@ _log = logging.getLogger(__name__)
 # Demo resource caps for testers (hosted demo; other roles are unlimited).
 TESTER_MAX_ROUNDS = 50
 TESTER_MAX_SIMULATED = 10
-TESTER_MAX_EPSILON_BUDGET = 10.0
+TESTER_MAX_EPSILON_BUDGET = 20.0      # two federated runs of epsilon 10 on the same sites (Act 5 and "add another site")
 TESTER_MAX_TASKS = 20            # FL tasks (horizontal + vertical) one tester may own
 TESTER_MAX_INPUT_DIM = 2000
 TESTER_MAX_WIDTH = 512           # one hidden layer width, embed_dim or hidden_dim
@@ -198,6 +198,13 @@ def tester_task_count(db, user_id) -> int:
             row = cur.fetchone()
             total += int(row[0]) if row else 0
     return total
+
+
+def tester_budget_error(role, total_budget) -> str | None:
+    """Message when a tester enrols a dataset with a total privacy budget above the demo cap. None for other roles."""
+    if role == "tester" and total_budget > TESTER_MAX_EPSILON_BUDGET:
+        return _demo(f"a tester may enrol a dataset with a total_budget of at most {TESTER_MAX_EPSILON_BUDGET:g}.")
+    return None
 
 
 def tester_task_limit_error(role, db, user_id) -> str | None:

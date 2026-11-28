@@ -260,22 +260,22 @@ def test_curator_is_not_limited_to_twenty_tasks(client, monkeypatch, path):
 ENROLL = "/data/datasets/1/fl-enroll"
 
 
-def test_tester_enrol_budget_over_ten_is_rejected(client, monkeypatch):
-    resp = _post(client, monkeypatch, "tester", ENROLL, {"total_budget": 10.5})
+def test_tester_enrol_budget_over_twenty_is_rejected(client, monkeypatch):
+    resp = _post(client, monkeypatch, "tester", ENROLL, {"total_budget": 20.5})
     assert resp.status_code == 400
     assert "demo" in resp.get_json()["error"].lower()
 
 
-def test_tester_enrol_budget_at_ten_succeeds(client, monkeypatch):
-    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": 10}).status_code == 200
+def test_tester_enrol_budget_at_twenty_succeeds(client, monkeypatch):
+    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": 20}).status_code == 200
 
 
 def test_tester_enrol_budget_string_is_coerced_then_capped(client, monkeypatch):
-    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": "11"}).status_code == 400
-    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": "10"}).status_code == 200
+    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": "21"}).status_code == 400
+    assert _post(client, monkeypatch, "tester", ENROLL, {"total_budget": "20"}).status_code == 200
 
 
-def test_curator_enrol_budget_over_ten_succeeds(client, monkeypatch):
+def test_curator_enrol_budget_over_the_tester_cap_succeeds(client, monkeypatch):
     assert _post(client, monkeypatch, "curator", ENROLL, {"total_budget": 50}).status_code == 200
 
 
