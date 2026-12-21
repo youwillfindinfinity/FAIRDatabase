@@ -148,6 +148,8 @@ def job(monkeypatch):
             if sql.lstrip().startswith("INSERT INTO _fd.fl_rounds"):
                 log["rounds"] += 1
     conn = Conn(JobCur())
+    log["task_status"] = "running"
+    monkeypatch.setattr(runner.fl_db, "get_task", lambda c, t: {"status": log["task_status"]})
     monkeypatch.setattr(runner.fl_db, "set_task_status", lambda c, t, s: log["status"].append(s))
     monkeypatch.setattr(runner.fl_db, "finish_run", lambda c, t, r, reason=None: log["finish"].append((r, reason)))
     return conn, log, monkeypatch
@@ -217,3 +219,39 @@ def test_an_error_is_recorded_as_failed_with_the_class_only_in_the_log(job, capl
         runner.run_job(conn, spec())
     assert log["status"] == ["running", "failed"] and log["finish"] == [(None, "error")]
     assert "RuntimeError" in caplog.text and "typed-secret" not in caplog.text and "Ada" not in caplog.text
+
+
+def test_sites_sharing_a_chain_pay_the_largest_cumulative_epsilon_in_total_and_a_second_run_fits_in_a_budget_of_20(job):
+    conn, log, mp = job
+    rng = np.random.default_rng(1)
+
+    def site(n):
+        X = rng.standard_normal((n, 3)).astype(np.float32)
+        return T.SiteData(f"S{n}", X, (X @ np.array([1.0, -1.0, 0.5])).astype(np.float32), X[:20], (X @ np.array([1.0, -1.0, 0.5]))[:20])
+    sp = spec(sites=[site(400), site(500)], charge_ids=[11], site_datasets=[11, 11], settings=T.Settings(rounds=10, epsilon=10.0))
+    mp.setattr(runner.kfl, "charge_round", lambda cur, ids, owner, amount: log["charges"].append(list(amount)) or True)
+    runner.run_job(conn, sp)
+    paid = sum(a[0] for a in log["charges"])
+    cum = T.plan([400, 500], sp["settings"])["cumulative"]
+    assert len(log["charges"]) == 10 and paid <= 10.0 + 1e-9 and paid == pytest.approx(max(c[-1] for c in cum), abs=1e-9)
+    assert sum(max(c[i] - (c[i - 1] if i else 0.0) for c in cum) for i in range(10)) > 10.0 + 1e-6      # the old rule overshot
+    conn.cur.sql.clear()
+    # what the run reports is what the chain paid
+    assert log["finish"][0][0]["final"]["federated"]["epsilon_total"] == pytest.approx(paid, abs=1e-9)
+    # a second run of epsilon 10 on a budget of 20 is not refused up front (10 spent, 10 left)
+    from src.fl import budget
+    from src.privacy import gdpr_store
+    mp.setattr(gdpr_store, "lineage_budgets", lambda cur, ds, owner: [{"dataset_id": 1, "total": 20.0, "spent": paid, "remaining": 20.0 - paid}])
+    assert budget.problems(None, [11], "u1", 10.0) == []
+
+
+def test_a_cancelled_task_stops_the_job_before_the_next_charge_and_its_status_is_left_alone(job):
+    conn, log, mp = job
+
+    def charge(cur, ids, owner, amount):
+        log["charges"].append(1)
+        log["task_status"] = "failed"                      # cancelled (or marked stale) while the first round runs
+        return True
+    mp.setattr(runner.kfl, "charge_round", charge)
+    runner.run_job(conn, spec())
+    assert len(log["charges"]) == 1 and log["rounds"] == 1 and log["status"] == ["running"] and log["finish"] == []

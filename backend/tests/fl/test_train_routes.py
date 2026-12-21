@@ -57,7 +57,7 @@ def test_the_contract_check_returns_the_contract_and_emits_counts_only(api):
     ev = next(e for e in st["events"] if e.event == "fl.contract_checked")
     tech = dict(ev.technical)
     drawer = json.loads(tech.pop("contract"))
-    assert tech == {"sites": 3, "inputs": 5, "left_out": 2, "sites_ok": 3, "sites_imputed": 0, "sites_left_out": 0, "input_dim": 7}
+    assert tech == {"sites": 3, "inputs": 5, "left_out": 2, "sites_ok": 3, "sites_imputed": 0, "sites_left_out": 0, "sites_too_small": 0, "input_dim": 7}
     assert all(type(v) is int for v in tech.values()) and "pfoa" not in ev.plain and ev.pillar == "fl" and ev.data_fields == ("contract",)
     assert all(not ({"mean", "std", "n"} & set(e)) for e in drawer["inputs"])           # the shared statistics are not in the drawer
 
@@ -172,6 +172,7 @@ def test_the_refusal_names_only_the_sites_that_are_too_small_and_the_contract_ch
     assert body["contract"]["sites"][2]["why"] == "fewer than 100 patients to train on"
     ev = next(e for e in st["events"] if e.event == "fl.contract_checked")
     assert ev.technical["sites_ok"] == 2 and "2 of 3 sites can take part" in ev.plain
+    assert ev.technical["sites_too_small"] == 1 and ev.plain.endswith("; 1 site too small to train on.")
 
 
 def test_a_chain_without_budget_stops_the_start_with_the_sentence_and_starts_nothing(api):
@@ -435,3 +436,24 @@ def test_the_plugin_loads_and_runs_without_torch(api):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
                          cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
     assert out.stdout.strip().endswith("ok"), out.stderr[-300:]
+
+
+def test_a_task_that_already_has_a_run_cannot_be_launched_again_and_is_not_changed(api, monkeypatch):
+    c, st = api
+    task = {"id": "t9", "status": "pending", "simulation": True, "created_by": USER, "rounds_total": 10, "dp_epsilon": 10.0, "dp_delta": 1e-5,
+            "dp_clip_norm": 0.1, "mu": 0.01, "dp_noise_mult": 1.67, "model_arch": {}}
+    monkeypatch.setattr(fl_routes.fl_db, "get_task", lambda conn, tid: dict(task))
+    monkeypatch.setattr(tr.fl_db, "has_run", lambda conn, tid: True)
+    r = post(c, "/fl/tasks/t9/simulate", dataset_ids=[1, 2, 3], target_concept=TARGET)
+    assert r.status_code == 400 and r.get_json()["error"] == tr.ALREADY_RUN and not st["specs"] and not st["runs"]
+
+
+def test_a_task_made_by_the_request_is_deleted_when_anything_fails_before_the_job_starts(api, monkeypatch):
+    c, st = api
+    monkeypatch.setattr(tr.fl_db, "create_run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    r = post(c, "/fl/train/start", dataset_ids=[1, 2, 3], target_concept=TARGET)
+    assert r.status_code == 500 and r.get_json()["error"] == tr.GENERIC and st["deleted"] == ["t1"] and not st["specs"]
+    st["deleted"].clear()
+    monkeypatch.setattr(tr.fl_db, "create_run", lambda conn, tid, owner, ids, contract, previous=None: None)
+    monkeypatch.setattr(tr.jobs, "start", lambda *a: (_ for _ in ()).throw(RuntimeError("no thread")))
+    assert post(c, "/fl/train/start", dataset_ids=[1, 2, 3], target_concept=TARGET).status_code == 500 and st["deleted"] == ["t1"]

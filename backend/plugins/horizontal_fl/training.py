@@ -107,10 +107,15 @@ def run(sites, s: Settings, target_scale: float = 1.0, on_round=None, rng=None, 
         amounts = [c[r - 1] - (c[r - 2] if r > 1 else 0.0) for c in cumulative]
         totals = [c[r - 1] for c in cumulative]
         # every hospital's chain is charged its own epsilon BEFORE the round is kept: a refusal discards the round
-        if on_round is not None and on_round("charge", {"round": r, "amounts": amounts, "epsilon_round": max(amounts),
-                                                       "epsilon_total": max(totals)}) is False:
-            out["stopped"] = "budget"
-            break
+        charged = None
+        if on_round is not None:
+            charged = on_round("charge", {"round": r, "amounts": amounts, "epsilon_round": max(amounts), "epsilon_total": max(totals)})
+            if charged is False:
+                out["stopped"] = "budget"
+                break
+        # the caller may answer with what the chains were actually charged (hospitals that share one chain pay less than the sum of
+        # their own amounts): that is what the round reports
+        actual = {k: float(charged[k]) for k in ("epsilon_round", "epsilon_total") if isinstance(charged, dict) and k in charged}
         deltas, share = [], []
         for x, q, z in zip(sites, qs, zs):
             lw, st = dpsgd.local_dpsgd(w, x.X, x.y, steps=s.local_steps, q=q, z=z, clip=s.clip, lr=s.lr, rng=rng)
@@ -122,6 +127,7 @@ def run(sites, s: Settings, target_scale: float = 1.0, on_round=None, rng=None, 
                  "sigma": max(zs) * s.clip, "sigma_min": min(zs) * s.clip, "batch": s.batch, "local_steps": s.local_steps,
                  "sampling_rate": max(qs), "clipped_share": float(np.mean(share)), "sites": len(sites),
                  "seconds": time.time() - started, **metrics(w, test_X, test_y, target_scale)}
+        entry.update(actual)
         out["rounds"].append(entry)
         if on_round is not None:
             on_round("round", dict(entry, weights=w.tolist()))      # the weights go to the store only, never into the kept entry

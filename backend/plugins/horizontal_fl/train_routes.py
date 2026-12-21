@@ -45,6 +45,7 @@ USABLE = ("ok", "imputed")
 def too_small_error(labels) -> str:
     """The fixed refusal sentence, naming the sites (their own labels) that are too small."""
     return f"{TOO_SMALL} Too small: {', '.join(labels)}."
+ALREADY_RUN = "This task already has a training run. Create a new task to train again."
 BAD_PREVIOUS = "The earlier run you named was not found."
 MAX_ROUNDS = dpsgd.MAX_STEPS // dpsgd.DEFAULTS["local_steps"]          # rounds x local steps is capped: see dpsgd.MAX_STEPS
 DEFAULTS = {"rounds": dpsgd.DEFAULTS["rounds"], "epsilon": 10.0}
@@ -132,7 +133,7 @@ def _prepared(cur, payload):
 def _counts(contract):
     st = [s["status"] for s in contract["sites"]]
     return {"sites": len(st), "inputs": len(contract["inputs"]), "left_out": len(contract["left_out"]),
-            "sites_ok": st.count("ok"), "sites_imputed": st.count("imputed"), "sites_left_out": st.count("left_out"),
+            "sites_ok": st.count("ok"), "sites_imputed": st.count("imputed"), "sites_left_out": st.count("left_out"), "sites_too_small": st.count("too_small"),
             "input_dim": int(contract["input_dim"])}
 
 
@@ -166,6 +167,8 @@ def launch(cur, owner, payload, settings, task=None):
         return _fail(NOT_READY, 503)
     if jobs.running(owner):
         return _fail(BUSY, 429)
+    if task is not None and fl_db.has_run(g.db, task["id"]):
+        return _fail(ALREADY_RUN)                       # before any change to the task
     if task is None:
         cap = tester_task_limit_error(g.role, g.db, owner)
         if cap:
@@ -187,6 +190,7 @@ def launch(cur, owner, payload, settings, task=None):
         return _fail(cap)
     site_datasets = [s["dataset_id"] for _, s in used]
     charge_ids = list(dict.fromkeys(site_datasets))
+    task_id = created = None
     try:
         # Every hospital's noise is calibrated from its own size so that its training rows and SGD updates cost the epsilon chosen (the
         # contract's shared statistics and the held-out scores are outside it): the check is simply that every chain has that much left. No calibration here: it runs in the background job (about half a second per hospital size).
@@ -208,6 +212,7 @@ def launch(cur, owner, payload, settings, task=None):
                 g.db, algorithm="dpsgd", rounds_total=settings.rounds, mu=0.0, dp_epsilon=settings.epsilon, dp_delta=settings.delta,
                 dp_noise_mult=None, dp_clip_norm=settings.clip, simulation=True, sim_alpha=0.5, sim_n_clients=len(data),
                 model_arch=arch, created_by=owner, dataset_id=charge_ids[0])
+            created = task_id
         else:
             task_id = task["id"]
             with g.db.cursor() as c2:
@@ -228,6 +233,12 @@ def launch(cur, owner, payload, settings, task=None):
         return jsonify({"task_id": task_id, "status": "running", "sites": len(data), "rounds": settings.rounds,
                         "epsilon": settings.epsilon, "previous_task_id": previous}), 202
     except Exception as exc:  # noqa: BLE001
+        if created:                                    # a task this request made and never started must not count toward the tester cap
+            try:
+                g.db.rollback()
+                fl_db.delete_task(g.db, created)
+            except Exception as exc2:  # noqa: BLE001
+                _log.error("could not remove the unstarted task: %s", type(exc2).__name__)
         return _problem_reply(exc) or _generic(exc, "starting a run")
 
 
@@ -278,7 +289,8 @@ def register(routes):
         counts = _counts(contract)
         trace.emit("fl.contract_checked",
                    plain=f"The training contract was checked: {counts['sites_ok'] + counts['sites_imputed']} of {counts['sites']} "
-                         f"sites can take part, with {counts['inputs']} inputs.",
+                         f"sites can take part, with {counts['inputs']} inputs"
+                         + (f"; {counts['sites_too_small']} site{'s' if counts['sites_too_small'] != 1 else ''} too small to train on." if counts["sites_too_small"] else "."),
                    technical=dict(counts, contract=kfl.drawer_json(contract)), data_fields=("contract",), pillar="fl")
         return jsonify({"contract": contract, "sites": [{"dataset_id": s["dataset_id"], "kind": s["kind"]} for s in sites]})
 

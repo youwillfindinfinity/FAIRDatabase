@@ -248,7 +248,8 @@ def _width(e):
 def check_site(contract, prof, label="Site"):
     """The site's status against the contract: ``ok`` (complete), ``imputed`` (a concept is missing and replaced by the shared
     mean with a missing-flag) or ``left_out`` (it cannot supply the target: absent, too few patients with it, another type or
-    another unit than the contract's)."""
+    another unit than the contract's). ``build_from_sites`` adds a fourth status, ``too_small``: a site that passes this check but has
+    fewer than ``MIN_TRAIN_PATIENTS`` training rows with a target once the hold-out is taken (it cannot be trained on)."""
     tc = contract["target"]
     t = prof["concepts"].get(tc["concept"])
     absent = [e["concept"] for e in contract["inputs"] if e["concept"] not in prof["concepts"]]
