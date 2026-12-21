@@ -40,12 +40,13 @@ import numpy as np
 from src.standardise import concepts as concept_dictionary
 from src.standardise.values import parse_date, parse_number
 
-__all__ = ["MIN_SHARE", "MIN_GROUP", "MIN_ROWS", "CLR_PSEUDOCOUNT", "COUNT_UNITS", "STANDARDISE_TIP", "ContractError", "profile",
+__all__ = ["MIN_SHARE", "MIN_GROUP", "MIN_ROWS", "MIN_TRAIN_PATIENTS", "training_patients", "CLR_PSEUDOCOUNT", "COUNT_UNITS", "STANDARDISE_TIP", "ContractError", "profile",
            "build_contract", "site_sums", "finalise", "check_site", "encode_site", "to_number", "to_years", "holdout",
            "drawer_json", "site_profile", "build_from_sites", "HOLDOUT", "SPLIT_SEED"]
 
 MIN_SHARE = 0.8             # a concept must be present at this share of the sites to become an input
 MIN_GROUP = 5               # fewer values than this at a site: that site sends no statistics for the input
+MIN_TRAIN_PATIENTS = 100  # training rows with a target a site needs after the hold-out (the DP-SGD noise would swamp the signal below it)
 MIN_ROWS = 20               # a site needs this many patients with a target to take part
 CLR_PSEUDOCOUNT = 0.5       # added to every COUNT before the log, so that a zero count has a log
 COUNT_UNITS = ("{count}", "{reads}")   # an abundance is transformed only when it is a count; relative abundances need another transform
@@ -423,7 +424,17 @@ def encode_site(contract, header, rows):
                     imputed += 1
         blocks.append(block)
     X = np.hstack(blocks) if blocks else np.zeros((n, 0), dtype=np.float32)
+    keep, y = _target_values(contract, header, rows)
     t = contract["target"]
+    if t["task"] == "regression":
+        y = [(v - t["mean"]) / t["std"] for v in y]
+    return X[keep], np.asarray(y, dtype=np.float32), {"rows": n, "used": len(keep), "imputed_cells": int(imputed)}
+
+
+def _target_values(contract, header, rows):
+    """``(positions, values)`` of the rows that have a target value: the number (regression, unscaled) or the class index."""
+    t = contract["target"]
+    pos = {c: i for i, c in enumerate(header)}
     j = pos.get(t["concept"])
     keep, y = [], []
     for i, r in enumerate(rows):
@@ -433,13 +444,19 @@ def encode_site(contract, header, rows):
             v = to_number(r[j])
             if v is not None:
                 keep.append(i)
-                y.append((v - t["mean"]) / t["std"])
+                y.append(v)
         else:
             cell = str(r[j]).strip().lower()
             if cell in t["codes"]:
                 keep.append(i)
                 y.append(t["codes"].index(cell))
-    return X[keep], np.asarray(y, dtype=np.float32), {"rows": n, "used": len(keep), "imputed_cells": int(imputed)}
+    return keep, y
+
+
+def training_patients(contract, header, train_rows) -> int:
+    """The number of patients a site trains on: its training rows that have a target value, the same rows ``encode_site`` keeps.
+    The one count behind both the contract's site status and the refusal at launch."""
+    return len(_target_values(contract, header, train_rows)[0])
 
 
 HOLDOUT = 0.2             # the share of every site's rows held out to score the models (split BEFORE any statistic is computed)
@@ -463,5 +480,12 @@ def build_from_sites(sites, target, labels=None, today=None, fraction=HOLDOUT, s
     contract = build_contract([site_profile(s) for s in sites], target, labels=names, today=today)
     for i, s in enumerate(sites):
         s["train"], s["test"] = holdout(s["rows"], fraction, seed + i)
+    for s, c in zip(sites, contract["sites"]):
+        # The contract's own check counts all rows with a target; training uses only the training rows (after the hold-out) that
+        # have one. A site that passes the first and not the second would be refused when the run starts, so it is not usable. Its sums
+        # still enter the shared statistics below (they are computed from its own training rows, as before), so a contract of only
+        # such sites still builds and says why each is not usable.
+        if c["status"] != "left_out" and training_patients(contract, s["header"], s["train"]) < MIN_TRAIN_PATIENTS:
+            c["status"], c["why"] = "too_small", f"fewer than {MIN_TRAIN_PATIENTS} patients to train on"
     sums = [site_sums(contract, s["header"], s["train"]) for s, c in zip(sites, contract["sites"]) if c["status"] != "left_out"]
     return finalise(contract, sums), sites

@@ -246,3 +246,35 @@ def test_the_drawer_json_has_names_encodings_and_statuses_but_none_of_the_shared
     h, rows, _ = standardised(SITES[0])
     for r in rows[:30]:
         assert r[h.index("person_name")] not in text and r[h.index("postcode")] not in text
+
+
+def _sites_with(rows_kept, blank_targets=0):
+    from fl_helpers import site_dicts
+    sites = site_dicts(SITES[:3])
+    s = sites[2]
+    s["rows"] = s["rows"][:rows_kept]
+    if blank_targets:
+        j = s["header"].index(TARGET)
+        for r in s["rows"][:blank_targets]:
+            r[j] = ""
+    return sites
+
+
+def test_a_site_that_has_enough_rows_but_too_few_to_train_on_is_not_usable_with_a_plain_reason():
+    # 120 rows pass the contract's first check (at least 20 with a target) but 20% are held out: 96 training patients, under 100
+    contract, sites = fc.build_from_sites(_sites_with(120), TARGET, today=TODAY)
+    assert [s["status"] for s in contract["sites"]] == ["ok", "ok", "too_small"]
+    assert contract["sites"][2]["why"] == "fewer than 100 patients to train on"
+    assert fc.training_patients(contract, sites[2]["header"], sites[2]["train"]) == 96
+
+
+def test_rows_without_a_target_do_not_count_toward_the_training_patients_and_the_count_is_the_one_encoding_keeps():
+    sites = _sites_with(160, blank_targets=70)                  # 128 training rows, about 72 of them with a target
+    contract, sites = fc.build_from_sites(sites, TARGET, today=TODAY)
+    n = fc.training_patients(contract, sites[2]["header"], sites[2]["train"])
+    X, y, info = fc.encode_site(contract, sites[2]["header"], sites[2]["train"])
+    assert n == len(y) == info["used"] < len(sites[2]["train"])
+    assert contract["sites"][2]["status"] == "too_small" and n < fc.MIN_TRAIN_PATIENTS <= len(sites[2]["train"])
+    assert fc.MIN_TRAIN_PATIENTS == 100
+    from plugins.horizontal_fl import dpsgd
+    assert dpsgd.MIN_TRAIN_PATIENTS is fc.MIN_TRAIN_PATIENTS or dpsgd.MIN_TRAIN_PATIENTS == fc.MIN_TRAIN_PATIENTS

@@ -50,6 +50,13 @@ def get_task(conn, task_id: str) -> Optional[dict]:
         return dict(zip(cols, row))
 
 
+def set_task_noise(conn, task_id: str, noise_multiplier: float) -> None:
+    """Record the largest noise multiplier of a run once the job has calibrated it (the task is created with none)."""
+    with conn.cursor() as cur:
+        cur.execute("UPDATE _fd.fl_tasks SET dp_noise_mult = %s WHERE id = %s", (float(noise_multiplier), task_id))
+    conn.commit()
+
+
 def advance_task_round(conn, task_id: str) -> None:
     """Increment rounds_done by 1."""
     with conn.cursor() as cur:
@@ -182,3 +189,156 @@ def purge_round_weights(conn, task_id: str) -> None:
 def purge_user_tasks(cur, user_id) -> None:
     """Guest purge hook: the user's tasks; children cascade."""
     cur.execute("DELETE FROM _fd.fl_tasks WHERE created_by = %s", (user_id,))
+
+
+# ── training runs on datasets (_fd.fl_task_runs, sql/002_runs.sql) ───────────────
+
+def runs_ready(cur) -> bool:
+    """True when the runs table exists and the app role holds SELECT, INSERT, UPDATE and DELETE on it, each right checked on
+    its own and joined with AND (one call with a list of rights would mean ANY of them)."""
+    check = " AND ".join(f"has_table_privilege(to_regclass(%s), '{right}')" for right in ("SELECT", "INSERT", "UPDATE", "DELETE"))
+    cur.execute(f"SELECT CASE WHEN to_regclass(%s) IS NULL THEN false ELSE ({check}) END", ("_fd.fl_task_runs",) * 5)
+    row = cur.fetchone()
+    return bool(row and row[0])
+
+
+def create_run(conn, task_id, owner_id, dataset_ids, contract, previous_task_id=None) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO _fd.fl_task_runs (task_id, owner_id, dataset_ids, contract, previous_task_id) "
+            "VALUES (%s, %s, %s, %s::jsonb, %s)",
+            (task_id, owner_id, [int(i) for i in dataset_ids], json.dumps(contract), previous_task_id),
+        )
+    conn.commit()
+
+
+def get_run(conn, task_id, owner_id=None):
+    """The run row as a dict (``owner_id`` given: only when it is theirs), or None."""
+    sql = ("SELECT task_id, owner_id, dataset_ids, contract, rounds, results, stop_reason, previous_task_id, announced_rounds, "
+           "finish_announced, last_progress FROM _fd.fl_task_runs WHERE task_id = %s")
+    params = [task_id]
+    if owner_id is not None:
+        sql += " AND owner_id = %s"
+        params.append(owner_id)
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        row = cur.fetchone()
+        if row is None:
+            return None
+        out = dict(zip([d[0] for d in cur.description], row))
+    for k in ("contract", "rounds", "results"):
+        if isinstance(out.get(k), str):
+            out[k] = json.loads(out[k])
+    return out
+
+
+def append_run_round(cur, task_id, entry: dict) -> None:
+    """Add one finished round to the run (the caller commits, together with the budget charge of that round)."""
+    cur.execute("UPDATE _fd.fl_task_runs SET rounds = rounds || %s::jsonb, last_progress = now() WHERE task_id = %s",
+                (json.dumps([entry]), task_id))
+
+
+def finish_run(conn, task_id, results, stop_reason=None) -> None:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE _fd.fl_task_runs SET results = %s::jsonb, stop_reason = %s, last_progress = now() WHERE task_id = %s",
+                    (json.dumps(results) if results is not None else None, stop_reason, task_id))
+    conn.commit()
+
+
+def claim_announcements(conn, task_id, rounds_seen: int, finished: bool):
+    """Atomically claim the rounds (and the end) not yet announced as trace events. Returns ``(first, last, claim_finish)``: the
+    rounds ``first..last`` are the caller's to announce (none when ``first > last``). Two polls cannot claim the same round: the
+    old counter is read under the row lock of the same statement that moves it."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "WITH old AS (SELECT announced_rounds FROM _fd.fl_task_runs WHERE task_id = %s FOR UPDATE) "
+            "UPDATE _fd.fl_task_runs r SET announced_rounds = %s FROM old WHERE r.task_id = %s AND old.announced_rounds < %s "
+            "RETURNING old.announced_rounds", (task_id, rounds_seen, task_id, rounds_seen))
+        row = cur.fetchone()
+        claim_finish = False
+        if finished:
+            cur.execute("UPDATE _fd.fl_task_runs SET finish_announced = true WHERE task_id = %s AND NOT finish_announced "
+                        "RETURNING task_id", (task_id,))
+            claim_finish = cur.fetchone() is not None
+    conn.commit()
+    return ((row[0] + 1, rounds_seen, claim_finish) if row else (rounds_seen + 1, rounds_seen, claim_finish))
+
+
+def mark_stale(conn, task_id, seconds) -> bool:
+    """A run that says it is pending or running but made no progress for ``seconds`` is marked failed (its worker died, or it never
+    started). True when it was."""
+    with conn.cursor() as cur:
+        cur.execute("UPDATE _fd.fl_tasks SET status = 'failed' WHERE id = %s AND status IN ('pending', 'running') AND EXISTS "
+                    "(SELECT 1 FROM _fd.fl_task_runs r WHERE r.task_id = %s AND r.last_progress < now() - make_interval(secs => %s)) "
+                    "RETURNING id", (task_id, task_id, float(seconds)))
+        stale = cur.fetchone() is not None
+        if stale:
+            cur.execute("UPDATE _fd.fl_task_runs SET stop_reason = COALESCE(stop_reason, 'stale') WHERE task_id = %s", (task_id,))
+    conn.commit()
+    return stale
+
+
+def has_run(conn, task_id) -> bool:
+    """True when the task has a run on datasets (a task bound to datasets: owner-only for everyone, admins included)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM _fd.fl_task_runs WHERE task_id = %s", (task_id,))
+        return cur.fetchone() is not None
+
+
+_RUN_COLUMNS = ("task_id, owner_id, dataset_ids, contract, rounds, results, stop_reason, previous_task_id, announced_rounds, "
+                "finish_announced, last_progress")
+
+
+def _run_dict(cur, row):
+    out = dict(zip([d[0] for d in cur.description], row))
+    for k in ("contract", "rounds", "results"):
+        if isinstance(out.get(k), str):
+            out[k] = json.loads(out[k])
+    return out
+
+
+def latest_run(conn, owner_id):
+    """The owner's newest run (any state) as a dict, or None: the training page opens on it and resumes following it."""
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT {_RUN_COLUMNS} FROM _fd.fl_task_runs WHERE owner_id = %s ORDER BY created_at DESC LIMIT 1", (owner_id,))
+        row = cur.fetchone()
+        return _run_dict(cur, row) if row else None
+
+
+def latest_completed_run(conn, owner_id, target_concept):
+    """The owner's newest COMPLETED run with this target concept, or None: the default earlier run of a new one."""
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT {_RUN_COLUMNS.replace('task_id', 'r.task_id', 1)} FROM _fd.fl_task_runs r JOIN _fd.fl_tasks t ON t.id = r.task_id "
+                    "WHERE r.owner_id = %s AND t.status = 'completed' AND r.contract->'target'->>'concept' = %s "
+                    "ORDER BY r.created_at DESC LIMIT 1", (owner_id, target_concept))
+        row = cur.fetchone()
+        return _run_dict(cur, row) if row else None
+
+
+def runs_to_announce(conn, owner_id, limit=3):
+    """The owner's newest runs whose rounds or end were not all announced as trace events: ``[(task dict, run dict)]``."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT r.task_id FROM _fd.fl_task_runs r JOIN _fd.fl_tasks t ON t.id = r.task_id WHERE r.owner_id = %s AND "
+                    "(r.announced_rounds < jsonb_array_length(r.rounds) OR (NOT r.finish_announced AND t.status IN "
+                    "('completed', 'stopped', 'failed'))) ORDER BY r.created_at DESC LIMIT %s", (owner_id, int(limit)))
+        ids = [r[0] for r in cur.fetchall()]
+    return [(get_task(conn, str(i)), get_run(conn, str(i))) for i in ids]
+
+
+def delete_task(conn, task_id) -> None:
+    """Remove a task that never started (its run, rounds and clients go with it by cascade) so that it counts for nothing."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM _fd.fl_tasks WHERE id = %s", (task_id,))
+    conn.commit()
+
+
+def visible_filter(cur, role, user_id):
+    """``(sql, params)`` for the WHERE of a task list: a user's own tasks; an admin also the legacy tasks that are bound to no dataset
+    (tasks made from someone's datasets are their owner's alone, an admin included)."""
+    if role != "admin":
+        return "created_by = %s", (user_id,)
+    cur.execute("SELECT to_regclass('_fd.fl_task_runs')")
+    if cur.fetchone()[0]:
+        return ("(created_by = %s OR (dataset_id IS NULL AND NOT EXISTS (SELECT 1 FROM _fd.fl_task_runs r WHERE r.task_id = _fd.fl_tasks.id)))",
+                (user_id,))
+    return "(created_by = %s OR dataset_id IS NULL)", (user_id,)

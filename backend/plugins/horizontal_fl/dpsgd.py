@@ -42,6 +42,7 @@ import logging
 import math
 
 import numpy as np
+from kernel import fl as kfl
 from dp_accounting import dp_event
 from dp_accounting.rdp import rdp_privacy_accountant as rdp
 
@@ -49,7 +50,7 @@ __all__ = ["CalibrationError", "MIN_TRAIN_PATIENTS", "MAX_STEPS", "MAX_Z", "cali
 
 DEFAULTS = {"rounds": 10, "local_steps": 10, "batch": 32, "clip": 0.5, "lr": 0.1, "delta": 1e-5}
 MAX_Q = 0.5
-MIN_TRAIN_PATIENTS = 100   # below this the sampling rate passes 0.32 and one calibration takes 4 s instead of 0.5 s (measured), and noise swamps the signal
+MIN_TRAIN_PATIENTS = kfl.MIN_TRAIN_PATIENTS   # one number with the contract's site check; below this the sampling rate passes 0.32 and one calibration takes 4 s instead of 0.5 s (measured), and noise swamps the signal
 MAX_STEPS = 400            # rounds x local steps (40 rounds of 10): the per-round epsilons take about 35 ms each, so a calibration is at most about 2 s per
                            # hospital size (measured 1.8 s at 100 patients; 100 rounds took 4 s); with 100 patients and epsilon 1 the multiplier is 58 here
 MAX_Z = 100.0

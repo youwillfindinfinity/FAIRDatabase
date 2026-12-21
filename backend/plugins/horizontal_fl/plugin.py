@@ -21,7 +21,7 @@ PLUGIN = Plugin(
     url_prefix="/fl",
     blueprint=routes,
 
-    sql_migrations=["sql/001_schema.sql"],
+    sql_migrations=["sql/001_schema.sql", "sql/002_runs.sql"],
 
     # Legacy prefix predating the plugin migration — the FL tables have been
     # named ``_fd.fl_*`` since before this plugin existed. Documented here so

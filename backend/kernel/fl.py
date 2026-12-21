@@ -10,9 +10,9 @@ contract from sites that are already resolved. ``NotStandardised`` carries the s
 budget is refused).
 """
 from src.fl.budget import NO_BUDGET, charge_round, problems, remaining
-from src.fl.contract import STANDARDISE_TIP, ContractError, drawer_json, encode_site
+from src.fl.contract import MIN_TRAIN_PATIENTS, STANDARDISE_TIP, ContractError, drawer_json, encode_site, training_patients
 from src.fl.sites import NotStandardised, SiteProblem, build_from_sites, lineages, locate, partition, prepare, resolve, target_choices, target_concepts
 from src.standardise.store import list_datasets
 
-__all__ = ["NO_BUDGET", "STANDARDISE_TIP", "ContractError", "NotStandardised", "SiteProblem", "build_from_sites", "charge_round",
+__all__ = ["MIN_TRAIN_PATIENTS", "training_patients", "NO_BUDGET", "STANDARDISE_TIP", "ContractError", "NotStandardised", "SiteProblem", "build_from_sites", "charge_round",
            "drawer_json", "encode_site", "lineages", "list_datasets", "locate", "partition", "prepare", "problems", "remaining", "resolve", "target_choices", "target_concepts"]
