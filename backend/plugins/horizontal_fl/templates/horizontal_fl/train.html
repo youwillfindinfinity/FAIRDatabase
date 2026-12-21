@@ -1,0 +1,297 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Federated learning · Train on datasets{% endblock %}
+{% block content %}
+<style>
+  .ft { color:#111; max-width:1040px; }
+  .ft h1 { font-size:1.4rem; } .ft h2 { font-size:1.1rem; }
+  .ft-panel { background:#fff; color:#111; border:1px solid #9aa3ad; border-radius:8px; padding:12px 14px; margin:12px 0; }
+  .ft-panel table { color:#111; width:100%; } .ft-panel th, .ft-panel td { color:#111; padding:4px 8px; vertical-align:top; border-bottom:1px solid #d0d5db; }
+  .ft label { font-weight:600; color:#111; } .ft select, .ft input[type=number] { color:#111; background:#fff; border:1px solid #6b7280; border-radius:4px; padding:3px 6px; }
+  .ft .ft-note { color:#111; background:#eef3f8; border:1px solid #9aa3ad; border-radius:6px; padding:6px 10px; margin:8px 0; }
+  .ft .ft-alert { color:#222; background:#fff3cd; border:1px solid #8a6d00; border-radius:8px; padding:10px 12px; margin:12px 0; }
+  .ft svg { background:#fff; border:1px solid #9aa3ad; border-radius:6px; max-width:100%; }
+  .ft svg text { fill:#111; font-size:12px; }
+  .ft-sym { font-weight:700; }
+</style>
+<div class="ft" id="ft-root"{% if resume_task %} data-resume="{{ resume_task }}"{% endif %}>
+  <h1>Train one model across several sites</h1>
+  <p>Each hospital keeps its rows. A <strong>training contract</strong> says which standard concepts every hospital feeds to the model and how they are scaled; then the hospitals take turns:
+     every round each hospital trains a linear model on its own patients with <strong>differentially private SGD</strong> (each patient's gradient is clipped and noise is added <em>at the hospital</em>), sends only the resulting change of the weights, and the server averages them.
+     Every round spends privacy budget at every hospital, for its own patients.</p>
+  <div class="ft-note" id="ft-honesty" data-guide="fl-honesty">
+    <strong>What this demo does and does not do.</strong> Each hospital adds noise to its own training steps before anything leaves it, so the server never sees an un-noised update and only averages.
+    Each hospital's epsilon covers <em>its training rows and its training updates</em>, for replacing one patient (the same unit as the budget of the noisy means on the GDPR page; hospitals that share a budget chain are charged the increase of the largest cumulative epsilon in the chain).
+    The clip, the batch size, the learning rate and the number of local steps are <em>fixed defaults</em>, chosen once on the generated data and never tuned on your data; you choose only the epsilon and the number of rounds.
+    The model is linear. <em>All the hospitals run on this one server here</em>; in a real deployment each runs its own client and the existing encrypted upload carries the updates (that path still adds its noise at the server, which then sees un-noised clipped updates).
+    Each hospital's noise is set from its own number of patients, so that the epsilon of its training rows and training updates ends at the epsilon you chose; a larger hospital adds less noise.
+    The shared statistics (means, spreads and counts, computed from counts, sums, sums of squares of the training rows, used to align the columns) and the held-out scores are exact and are <em>not</em> covered by epsilon.
+    A fourth hospital does not improve the PFAS model: on the generated data the R&sup2; is 0.177 with three hospitals and with four, so adding a site is not a way to a better model here.
+    The pooled line is a reference only a simulation can draw: in a real consortium nobody could pool the rows.
+  </div>
+  <noscript><div class="ft-alert">This page needs JavaScript to build the contract and to follow a run. The numbers of a finished run are also available as JSON at <code>/fl/tasks/&lt;task id&gt;/progress</code>.</div></noscript>
+  {% if not ready %}<div class="ft-alert" role="alert">Training on datasets is not set up on this database yet; ask an admin.</div>{% endif %}
+
+  <div class="ft-panel" data-guide="fl-sites">
+    <h2>1. The hospitals</h2>
+    <table id="ft-sites"><thead><tr><th></th><th>Dataset</th><th>What is read for training</th></tr></thead><tbody>
+    {% for d in datasets %}
+      <tr><td><input type="checkbox" class="ft-site" value="{{ d.id }}" aria-label="Use {{ d.name }} as a site" {% if not d.ready %}disabled{% endif %}></td>
+        <td><code style="color:#111">{{ d.name }}</code></td>
+        <td>{% if d.ready %}{{ "its protected copy" if d.reads == "protected" else "its standardised copy" }}{% else %}<span class="ft-sym">not standardised</span> {% if d.standardise_url %}<a href="{{ d.standardise_url }}" data-guide="fl-standardise-link">Standardise it first</a>{% endif %}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3">You have no datasets yet.</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="mb-0" id="ft-tip" role="alert" hidden></p>
+  </div>
+
+  <div class="ft-panel">
+    <h2>2. What to predict, and how private</h2>
+    <p><label for="ft-target">Target</label>
+       <select id="ft-target" data-guide="fl-target">{% for key, label in targets %}<option value="{{ key }}" {% if key == 'infant_shannon_12m' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+       &nbsp; <label for="ft-rounds">Rounds</label> <input type="number" id="ft-rounds" min="1" max="{{ max_rounds }}" value="{{ defaults.rounds }}" style="width:5em">
+       &nbsp; <label for="ft-eps">epsilon of the whole run, for each hospital's own patients: <output id="ft-eps-out">{{ "%g"|format(defaults.epsilon) }}</output></label>
+       <input type="range" id="ft-eps" min="1" max="10" step="0.5" value="{{ defaults.epsilon }}" data-guide="fl-epsilon" oninput="document.getElementById('ft-eps-out').textContent = this.value"></p>
+    <p class="mb-0">
+      <button type="button" id="ft-check" class="btn btn-secondary-custom" data-guide="fl-check-contract">Check the training contract</button>
+      <button type="button" id="ft-enrol" class="btn btn-secondary-custom" data-guide="fl-enrol">Give the sites a privacy budget of 20</button>
+      <button type="button" id="ft-start" class="btn btn-primary-custom" data-guide="fl-start" disabled>Train</button>
+      <label style="font-weight:400"><input type="checkbox" id="ft-compare" checked> draw it next to my latest finished run on other hospitals</label>
+      <span id="ft-status" role="status" aria-live="polite"></span></p>
+  </div>
+
+  <div class="ft-panel" id="ft-contract-card" data-guide="fl-contract" hidden>
+    <h2>The training contract</h2>
+    <div id="ft-contract-sites"></div>
+    <table id="ft-inputs"><thead><tr><th>Input (standard concept)</th><th>How it is encoded</th><th>Missing at some site?</th></tr></thead><tbody></tbody></table>
+    <p><strong>Left out:</strong></p><ul id="ft-leftout"></ul>
+    <p class="mb-0" id="ft-contract-note"></p>
+    <details><summary style="color:#111">The contract as JSON (what the drawer shows)</summary><pre id="ft-contract-json" style="color:#111;white-space:pre-wrap"></pre></details>
+  </div>
+
+  <div class="ft-panel" data-guide="fl-diagram">
+    <h2>3. The rounds</h2>
+    <svg id="ft-diagram" viewBox="0 0 560 280" width="100%" height="280" role="img" aria-label="Hospitals keep their rows behind a lock; update packets travel to the aggregator and a new model returns">
+      <title>Federated learning: each round, every hospital sends a clipped update to the aggregator and the new model returns</title>
+    </svg>
+    <p id="ft-diagram-text" class="ft-note" aria-live="polite">No run yet.</p>
+  </div>
+
+  <div class="ft-panel" data-guide="fl-results" id="ft-results" hidden>
+    <h2>4. The results</h2>
+    <p id="ft-privacy-line"></p>
+    <svg id="ft-chart-error" viewBox="0 0 560 200" width="100%" height="200" role="img" aria-label="Error of the federated model after each round"></svg>
+    <svg id="ft-chart-eps" viewBox="0 0 560 120" width="100%" height="120" role="img" aria-label="Epsilon spent after each round against the epsilon of the run"></svg>
+    <svg id="ft-chart-compare" viewBox="0 0 560 260" width="100%" height="260" role="img" aria-label="Error of the federated model, the pooled model, each site alone and the baselines"></svg>
+    <table id="ft-compare-table"><thead><tr><th>Model</th><th>RMSE (lower is better)</th><th>R&sup2;</th></tr></thead><tbody></tbody></table>
+    <p class="gd-note ft-note" id="ft-reading"></p>
+  </div>
+  <p class="mt-3"><a href="/fl/ui">The older federated learning page</a></p>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+  var OKABE = {fed: "#0072B2", pooled: "#009E73", alone: "#E69F00", linear: "#56B4E9", mean: "#999999", prev: "#CC79A7"};
+  function num(x) { return String(Number(Number(x).toPrecision(3))); }
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, String(attrs[k]));
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function say(id, text) { $(id).textContent = text; }
+  function post(url, body) {
+    return fetch(url, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json", "Accept": "application/json"}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json().then(function (j) { j.__status = r.status; return j; }); });
+  }
+  function chosen() { return Array.prototype.filter.call(document.querySelectorAll(".ft-site"), function (c) { return c.checked; }).map(function (c) { return Number(c.value); }); }
+  function payload() { return {dataset_ids: chosen(), target_concept: $("ft-target").value, rounds: Number($("ft-rounds").value), epsilon: Number($("ft-eps").value)}; }
+  function tip(j) {
+    var box = $("ft-tip"); box.hidden = false; clear(box);
+    box.appendChild(document.createTextNode(j.error + " "));
+    if (j.standardise_url) { var a = document.createElement("a"); a.setAttribute("href", j.standardise_url); a.textContent = "Standardise it now"; box.appendChild(a); }
+  }
+  var state = {task: null, timer: null, shown: 0, sites: 0};
+
+  // ---- the contract card -------------------------------------------------------------------------------------------
+  var MARK = {ok: "✓ complete", imputed: "⚠ imputed with a missing-flag", left_out: "✗ left out", too_small: "✗ too small to train on"};
+  var USABLE = ["ok", "imputed"];
+  function usable(s) { return USABLE.indexOf(s.status) >= 0; }
+  function drawContract(c) {
+    $("ft-contract-card").hidden = false;
+    var sites = $("ft-contract-sites"); clear(sites);
+    c.sites.forEach(function (s) {
+      var p = document.createElement("p"); p.className = "mb-1";
+      p.textContent = (MARK[s.status] || s.status) + " — " + s.label + ": " + s.rows + " patients, " + s.target_values + " with the target" + (s.absent ? ", " + s.absent + " concept(s) missing" : "") + (s.missing_cells ? ", " + s.missing_cells + " empty cells" : "") + (usable(s) ? "" : ". Reason: " + s.why) + ".";
+      sites.appendChild(p);
+    });
+    var tb = $("ft-inputs").querySelector("tbody"); clear(tb);
+    c.inputs.forEach(function (e) {
+      var tr = document.createElement("tr");
+      [e.concept, {number: "number, scaled with the shared mean and std", date_years: "date as years, scaled", clr: "abundance, centred log-ratio", category: "one slot per code: " + (e.codes || []).join(", ")}[e.encoding], e.flag ? "yes: a missing-flag slot is added" : "no"].forEach(function (t) {
+        var td = document.createElement("td"); td.textContent = t; tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    var lo = $("ft-leftout"); clear(lo);
+    c.left_out.forEach(function (x) { var li = document.createElement("li"); li.textContent = x.concept + ": " + x.reason; lo.appendChild(li); });
+    if (!c.left_out.length) { var li = document.createElement("li"); li.textContent = "nothing"; lo.appendChild(li); }
+    say("ft-contract-note", c.input_dim + " input slots for the model. These shared statistics (means, spreads and counts used to align the columns) are exact: they are not covered by the privacy budget.");
+    say("ft-contract-json", JSON.stringify(c, null, 2));
+  }
+
+  // ---- diagram 1: hospitals behind a lock, packets to the aggregator and a model back -------------------------------------
+  var RM = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function drawDiagram(contract, round, rounds, last, clip) {
+    var svg = $("ft-diagram"); clear(svg);
+    svg.appendChild(el("title", {}, "Federated learning: each round, every hospital sends an already-noised update to the aggregator and the new model returns"));
+    var sites = contract.sites.filter(usable);
+    var n = Math.max(sites.length, 1), gap = 250 / n, ax = 470, ay = 140;
+    svg.appendChild(el("circle", {cx: ax, cy: ay, r: 38, fill: "#fff", stroke: "#111", "stroke-width": 2}));
+    svg.appendChild(el("text", {x: ax, y: ay - 2, "text-anchor": "middle"}, "Aggregator"));
+    svg.appendChild(el("text", {x: ax, y: ay + 14, "text-anchor": "middle"}, round ? "round " + round + "/" + rounds : "waiting"));
+    var packets = [];
+    sites.forEach(function (s, i) {
+      var y = 20 + gap * i + gap / 2 - 22, x = 20;
+      svg.appendChild(el("rect", {x: x, y: y, width: 120, height: 44, rx: 6, fill: "#fff", stroke: "#111", "stroke-width": 2}));
+      svg.appendChild(el("path", {d: "M" + (x + 8) + " " + (y + 22) + "h8v-5a4 4 0 0 1 8 0v5h-2v8h-14z", fill: "none", stroke: "#111", "stroke-width": 1.5}));   // a lock
+      svg.appendChild(el("text", {x: x + 34, y: y + 18}, s.label.length > 14 ? s.label.slice(0, 13) + "…" : s.label));
+      svg.appendChild(el("text", {x: x + 34, y: y + 34}, s.rows + " patients stay here"));
+      svg.appendChild(el("line", {x1: x + 120, y1: y + 22, x2: ax - 38, y2: ay, stroke: "#9aa3ad", "stroke-dasharray": "4 3"}));
+      var pk = el("circle", {cx: x + 130, cy: y + 22, r: 7, fill: OKABE.fed, stroke: "#111"});
+      pk.appendChild(el("title", {}, "Update from " + s.label + ": the change in the weights (" + (contract.input_dim + 1) + " numbers) after steps of DP-SGD on its own patients. Each patient's gradient was clipped to norm " + clip + " and noise was added at the hospital, so it contains no row and no un-noised number."));
+      svg.appendChild(pk);
+      packets.push({node: pk, x0: x + 130, y0: y + 22, x1: ax - 46, y1: ay});
+    });
+    var back = el("rect", {x: ax - 7, y: ay + 44, width: 14, height: 14, fill: OKABE.pooled, stroke: "#111"});
+    back.appendChild(el("title", {}, "The new model: the noisy average of the clipped updates, sent back to every site."));
+    svg.appendChild(back);
+    if (!round || RM) { return; }
+    var t0 = null;
+    function step(ts) {
+      if (t0 === null) t0 = ts;
+      var f = Math.min((ts - t0) / 900, 1);
+      packets.forEach(function (p) { var g = f < 0.5 ? f * 2 : 1; p.node.setAttribute("cx", p.x0 + (p.x1 - p.x0) * g); p.node.setAttribute("cy", p.y0 + (p.y1 - p.y0) * g); });
+      back.setAttribute("y", ay + 44 - 44 * (f < 0.5 ? 0 : (f - 0.5) * 2));
+      if (f < 1) window.requestAnimationFrame(step);
+    }
+    window.requestAnimationFrame(step);
+  }
+
+  // ---- charts ---------------------------------------------------------------------------------------------------------
+  function axis(svg, w, h, ymax, label) {
+    svg.appendChild(el("line", {x1: 50, y1: h - 25, x2: w - 10, y2: h - 25, stroke: "#111"}));
+    svg.appendChild(el("line", {x1: 50, y1: 10, x2: 50, y2: h - 25, stroke: "#111"}));
+    svg.appendChild(el("text", {x: 4, y: 20}, num(ymax)));
+    svg.appendChild(el("text", {x: 4, y: h - 28}, "0"));
+    svg.appendChild(el("text", {x: 56, y: 12}, label));
+  }
+  function drawError(rounds, prev) {
+    var svg = $("ft-chart-error"); clear(svg); var w = 560, h = 200;
+    var all = rounds.concat(prev && prev.rounds ? prev.rounds : []).map(function (r) { return r.rmse; }).filter(function (v) { return isFinite(v); });
+    if (!all.length) return;
+    var ymax = Math.max.apply(null, all) * 1.1;
+    axis(svg, w, h, ymax, "RMSE of the federated model after each round (units of the target)");
+    function line(rs, color) {
+      var pts = rs.map(function (r, i) { return (50 + (w - 70) * (i + 1) / Math.max(rs.length, 1)) + "," + (h - 25 - (h - 40) * (r.rmse / ymax)); }).join(" ");
+      svg.appendChild(el("polyline", {points: pts, fill: "none", stroke: color, "stroke-width": 2}));
+      rs.forEach(function (r, i) { svg.appendChild(el("circle", {cx: 50 + (w - 70) * (i + 1) / Math.max(rs.length, 1), cy: h - 25 - (h - 40) * (r.rmse / ymax), r: 3, fill: color})); });
+    }
+    if (prev && prev.rounds) line(prev.rounds, OKABE.prev);
+    line(rounds, OKABE.fed);
+  }
+  function drawEps(rounds, total) {
+    var svg = $("ft-chart-eps"); clear(svg); var w = 560, h = 120;
+    axis(svg, w, h, total, "epsilon spent (bars) against the epsilon of the run (line)");
+    var bw = (w - 70) / Math.max(rounds.length, 1);
+    rounds.forEach(function (r, i) { var bh = (h - 40) * Math.min(r.epsilon_total / total, 1); svg.appendChild(el("rect", {x: 52 + bw * i, y: h - 25 - bh, width: Math.max(bw - 4, 2), height: bh, fill: OKABE.fed, stroke: "#111"})); });
+    svg.appendChild(el("line", {x1: 50, y1: 10 + 0, x2: w - 10, y2: 10, stroke: "#D55E00", "stroke-width": 2, "stroke-dasharray": "5 3"}));
+  }
+  function drawCompare(res, prev) {
+    var svg = $("ft-chart-compare"); clear(svg); var tb = $("ft-compare-table").querySelector("tbody"); clear(tb);
+    var f = res.final, items = [];
+    if (f.federated) items.push(["federated", f.federated, OKABE.fed]);
+    if (prev && prev.results && prev.results.final && prev.results.final.federated) items.push(["federated, earlier run", prev.results.final.federated, OKABE.prev]);
+    if (f.pooled) items.push(["pooled (simulation only)", f.pooled, OKABE.pooled]);
+    (f.alone || []).forEach(function (a) { items.push(["alone: " + a.label + " (" + a.rows + " patients)", a, OKABE.alone]); });
+    if (f.linear) items.push(["linear least squares", f.linear, OKABE.linear]);
+    if (f.mean_only) items.push(["predict the mean", f.mean_only, OKABE.mean]);
+    var ymax = Math.max.apply(null, items.map(function (i) { return i[1].rmse; })) * 1.1, bh = 22, w = 560;
+    svg.setAttribute("height", 30 + items.length * (bh + 8));
+    svg.setAttribute("viewBox", "0 0 560 " + (30 + items.length * (bh + 8)));
+    svg.appendChild(el("text", {x: 6, y: 16}, "RMSE on the held-out patients (shorter is better)"));
+    items.forEach(function (it, i) {
+      var y = 26 + i * (bh + 8), wbar = (w - 280) * (it[1].rmse / ymax);
+      svg.appendChild(el("text", {x: 6, y: y + 15}, it[0].length > 34 ? it[0].slice(0, 33) + "…" : it[0]));
+      svg.appendChild(el("rect", {x: 230, y: y, width: Math.max(wbar, 2), height: bh, fill: it[2], stroke: "#111"}));
+      svg.appendChild(el("text", {x: 236 + wbar, y: y + 15}, num(it[1].rmse)));
+      var tr = document.createElement("tr");
+      [it[0], num(it[1].rmse), it[1].r2 === undefined ? "" : num(it[1].r2)].forEach(function (t) { var td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+      tb.appendChild(tr);
+    });
+  }
+  function reading(res, dp, prev, last) {
+    var f = res.final, fed = f.federated, bits = [];
+    if (fed && f.pooled && f.alone && f.alone.length) {
+      var alone = f.alone.map(function (a) { return a.label + " " + num(a.r2); }).join(", ");
+      bits.push("The federated model reaches R\u00B2 " + num(fed.r2) + "; the pooled reference (not possible in a real consortium) " + num(f.pooled.r2) + "; each hospital alone: " + alone + ".");
+    }
+    if (prev && prev.results && prev.results.final && prev.results.final.federated && fed) {
+      var before = prev.results.final.federated.r2, gain = fed.r2 - before;
+      bits.push("With " + state.sites + " hospitals instead of " + prev.sites + " the federated R\u00B2 went from " + num(before) + " to " + num(fed.r2) + (state.sites > prev.sites && gain < 0.005 ? ": the extra hospital does not improve the model." : "."));
+    }
+    if (prev && prev.results && prev.results.test_rows !== undefined && res.test_rows !== undefined && prev.results.test_rows !== res.test_rows) {
+      bits.push("The two runs are not scored on the same rows: the held-out rows of the extra hospital are added (" + prev.results.test_rows + " rows before, " + res.test_rows + " now).");
+    }
+    bits.push("These scores are exact numbers on held-out rows; epsilon does not cover them.");
+    if (res.stopped === "budget") bits.push("The run stopped because a privacy budget was used up; the rounds shown were all charged.");
+    say("ft-reading", bits.join(" "));
+    say("ft-privacy-line", "Computed: after " + (last ? last.round : 0) + " rounds the most-charged hospital has spent epsilon " + num(last ? last.epsilon_total : 0) + " at delta " + dp.delta + " for replacing one patient (R\u00E9nyi accounting of Poisson-sampled Gaussian steps, converted from add/remove by applying the definition twice). Noise multiplier " + (last ? (num(last.noise_multiplier_min) === num(last.noise_multiplier) ? num(last.noise_multiplier) : num(last.noise_multiplier_min) + " to " + num(last.noise_multiplier)) : "not yet set") + " (each hospital's own, set from its own number of patients so that the epsilon of its training rows and updates ends at the epsilon chosen; a larger hospital adds less), per-patient clip " + num(dp.clip_norm) + ", batch about " + (last ? last.batch : 0) + " patients, " + (last ? last.local_steps : 0) + " steps per round. Each hospital adds the noise itself.");
+  }
+
+  // ---- polling -------------------------------------------------------------------------------------------------------
+  function poll() {
+    fetch("/fl/tasks/" + state.task + "/progress", {credentials: "same-origin", headers: {"Accept": "application/json"}})
+      .then(function (r) { return r.json().then(function (j) { j.__status = r.status; return j; }); })
+      .then(function (j) {
+        if (j.__status !== 200) { say("ft-status", j.error || "The run could not be followed."); clearInterval(state.timer); return; }
+        state.sites = j.contract.sites.filter(usable).length;
+        var last = j.rounds[j.rounds.length - 1] || null;
+        drawDiagram(j.contract, last ? last.round : 0, j.rounds_total, last, j.dp.clip_norm);
+        say("ft-diagram-text", last ? "Round " + last.round + " of " + j.rounds_total + ": each hospital took " + last.local_steps + " steps of DP-SGD (about " + last.batch + " patients per step, each gradient clipped to " + num(last.clip_norm) + ", noise of std " + (last.sigma_min !== undefined && num(last.sigma_min) !== num(last.sigma) ? num(last.sigma_min) + " to " + num(last.sigma) : num(last.sigma)) + " added at the hospital, set from its own size); the most any hospital was charged this round is " + num(last.epsilon_round) + ", so far " + num(last.epsilon_total) + " (replacing one patient); error (RMSE) " + num(last.rmse) + "." : "Starting…");
+        $("ft-results").hidden = !j.rounds.length;
+        if (j.rounds.length) { drawError(j.rounds, j.previous); drawEps(j.rounds, j.dp.epsilon); }
+        say("ft-status", j.status === "running" ? "Training… " + j.rounds_done + " of " + j.rounds_total + " rounds." : "Training " + j.status + "." + (j.results && j.results.error ? " " + j.results.error : ""));
+        if (["completed", "stopped", "failed"].indexOf(j.status) >= 0) {
+          clearInterval(state.timer); state.timer = null; $("ft-start").disabled = false;
+          if (j.results && j.results.final) { drawCompare(j.results, j.previous); reading(j.results, j.dp, j.previous, last); }
+        }
+      })
+      .catch(function () { say("ft-status", "The progress could not be read. Reload the page."); clearInterval(state.timer); });
+  }
+
+  var resume = $("ft-root").getAttribute("data-resume");
+  if (resume) { state.task = resume; state.timer = setInterval(poll, 1000); poll(); }   // the newest run: follow it, or show how it ended
+  $("ft-check").addEventListener("click", function () {
+    $("ft-tip").hidden = true; say("ft-status", "Checking…");
+    post("/fl/train/contract", payload()).then(function (j) {
+      if (j.__status !== 200) { say("ft-status", ""); if (j.tip) tip(j); else { $("ft-tip").hidden = false; say("ft-tip", j.error); } return; }
+      say("ft-status", "The contract is ready."); drawContract(j.contract); $("ft-start").disabled = false;
+    }).catch(function () { say("ft-status", "The contract could not be checked."); });
+  });
+  $("ft-enrol").addEventListener("click", function () {
+    post("/fl/train/enrol", {dataset_ids: chosen(), total_budget: 20}).then(function (j) { say("ft-status", j.__status === 200 ? "The sites have a privacy budget of 20." : j.error); });
+  });
+  $("ft-start").addEventListener("click", function () {
+    var body = payload(); if (!$("ft-compare").checked) body.compare = false;
+    $("ft-start").disabled = true; say("ft-status", "Starting…"); $("ft-tip").hidden = true;
+    post("/fl/train/start", body).then(function (j) {
+      if (j.__status !== 202) { $("ft-start").disabled = false; if (j.tip) tip(j); else { say("ft-status", ""); $("ft-tip").hidden = false; say("ft-tip", j.error); } return; }
+      state.task = j.task_id; state.shown = 0;
+      state.timer = setInterval(poll, 1000); poll();
+    }).catch(function () { $("ft-start").disabled = false; say("ft-status", "The run could not be started."); });
+  });
+})();
+</script>
+{% endblock %}

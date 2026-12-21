@@ -210,6 +210,7 @@
     <div>
       <h1>Federated Learning</h1>
       <p>Privacy-preserving distributed learning across sites — FedProx aggregation with (ε,δ)-DP via RDP accountant. Aligned with FAIRification.md §10 Phase 2.</p>
+      <p><a href="/fl/train" data-guide="fl-train-link">Train on your own datasets, with a training contract and a live picture of every round →</a></p>
     </div>
   </div>
 
@@ -789,8 +790,10 @@ async function runDemo() {
     log('');
     log(`[done] Simulation complete after ${roundsDone} rounds`);
     log(`[dp]   Total ε spent = ${epsilonSpent.toFixed(4)} / ${epsilon}  (budget ${((epsilonSpent / epsilon) * 100).toFixed(1)}% used)`);
-    log(`[✓]    DP protocol: clip weight delta → add Gaussian noise → FedAvg aggregate`);
-    log(`[✓]    Privacy guarantee: (ε=${epsilon}, δ=1e-5)-DP satisfied via RDP composition`);
+    const pv = simData.privacy || {};
+    log(`[dp]   Protocol (central): clip each site's update to norm ${pv.clip_norm} → sum → add Gaussian noise ONCE to the sum → divide by the number of sites`);
+    log(`[dp]   Computed: composed epsilon ${epsilonSpent.toFixed(4)} after ${roundsDone} rounds at delta ${pv.delta} (Renyi accounting), for REPLACING ONE PATIENT (sensitivity 2C), noise multiplier ${Number(pv.noise_multiplier).toFixed(3)}, noise on the mean update ${Number(pv.sigma_mean).toFixed(4)} per weight with ${pv.sites} sites`);
+    log(`[dp]   The server sees every site's un-noised clipped update on this path, so the epsilon holds only if the server is trusted. For site-side noise (nothing un-noised leaves a hospital) use "Train on your own datasets".`);
 
     setProgress(rounds, rounds);
     setMetrics(roundsDone, epsilonSpent, epsilon, clients);
