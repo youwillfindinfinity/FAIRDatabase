@@ -61,9 +61,23 @@ def _load_task_authorized(task_id):
     if task is None:
         return None, (jsonify({"error": "Task not found"}), 404)
     owner = task.get("created_by")
-    if g.role != "admin" and (owner is None or str(owner) != str(g.user)):
-        return None, (jsonify({"error": "Forbidden"}), 403)
-    return task, None
+    if owner is not None and str(owner) == str(g.user):
+        return task, None
+    # A task bound to datasets (it has a run, or a dataset) is its owner's alone: an admin is no exception, because it was made from
+    # the owner's data (and may be demo data that nobody else may see). Legacy tasks without a dataset keep the admin access.
+    if g.role == "admin" and not _is_bound(task):
+        return task, None
+    return None, (jsonify({"error": "Forbidden"}), 403)
+
+
+def _is_bound(task) -> bool:
+    if task.get("dataset_id") is not None:
+        return True
+    try:
+        return fl_db.has_run(g.db, task["id"])
+    except Exception:  # noqa: BLE001 — the runs table may not exist: then no task has a run
+        g.db.rollback()
+        return False
 
 
 def _internal_base_url():
@@ -82,10 +96,10 @@ def federated_ui():
     tasks = []
     try:
         with g.db.cursor() as cur:
+            where, params = fl_db.visible_filter(cur, g.role, g.user)
             cur.execute(
                 "SELECT id, status, rounds_total, rounds_done, algorithm, "
-                "dp_epsilon, simulation FROM _fd.fl_tasks "
-                "ORDER BY created_at DESC LIMIT 20"
+                "dp_epsilon, simulation FROM _fd.fl_tasks WHERE " + where + " ORDER BY created_at DESC LIMIT 20", params
             )
             cols = [d[0] for d in cur.description]
             tasks = [dict(zip(cols, r)) for r in cur.fetchall()]
@@ -201,20 +215,12 @@ def list_tasks():
     """Return all FL tasks as JSON (used by the UI to refresh the tasks table)."""
     try:
         with g.db.cursor() as cur:
-            base_sql = (
-                "SELECT id, status, algorithm, rounds_total, rounds_done, "
-                "dp_epsilon, simulation, created_at FROM _fd.fl_tasks "
+            # Own tasks only; an admin also sees the legacy tasks without a dataset (consistent with _load_task_authorized).
+            where, params = fl_db.visible_filter(cur, g.role, g.user)
+            cur.execute(
+                "SELECT id, status, algorithm, rounds_total, rounds_done, dp_epsilon, simulation, created_at FROM _fd.fl_tasks "
+                "WHERE " + where + " ORDER BY created_at DESC LIMIT 50", params
             )
-            # Non-admins only see tasks they created (per-task ownership,
-            # consistent with _load_task_authorized).
-            if g.role == "admin":
-                cur.execute(base_sql + "ORDER BY created_at DESC LIMIT 50")
-            else:
-                cur.execute(
-                    base_sql
-                    + "WHERE created_by = %s ORDER BY created_at DESC LIMIT 50",
-                    (g.user,),
-                )
             cols = [d[0] for d in cur.description]
             tasks = [dict(zip(cols, r)) for r in cur.fetchall()]
         for t in tasks:
@@ -492,11 +498,11 @@ def run_simulation(task_id):
     """
     # torch is imported lazily here (Phase 5a): only this endpoint needs the
     # engine, so the plugin's task-CRUD surface loads even without torch.
+    from .dp_round import dp_aggregate
     from .engine import (
         TabularMLP,
         dirichlet_partition,
         eval_loss,
-        fedprox_aggregate,
         get_flat_weights,
         local_train_fedprox,
     )
@@ -506,8 +512,23 @@ def run_simulation(task_id):
         return _authz_err
     if not task.get("simulation"):
         return jsonify({"error": "Task is not a simulation task"}), 400
-    if task.get("status") == "completed":
-        return jsonify({"error": "Task already completed"}), 400
+    if task.get("status") in ("completed", "running"):
+        return jsonify({"error": "Task already completed" if task["status"] == "completed" else "Task is already running"}), 400
+
+    # With datasets the run uses the sites' standardised (or protected) data, the training contract and site-side DP-SGD, in a
+    # background job (see train_routes.launch); only the owner may start it. Without a dataset the synthetic simulation below runs
+    # as before (with the noise added once to the sum of the clipped updates).
+    body = request.get_json(silent=True) or {}
+    if body.get("dataset_ids") or body.get("dataset_id") is not None:
+        if str(task.get("created_by")) != str(g.user):
+            return jsonify({"error": "Forbidden"}), 403
+        from . import train_routes
+        try:
+            settings = train_routes._settings({"rounds": task["rounds_total"], "epsilon": task["dp_epsilon"]}, g.role)
+            with g.db.cursor() as cur:
+                return train_routes.launch(cur, g.user, body, settings, task=task)
+        except Exception as exc:  # noqa: BLE001
+            return train_routes._problem_reply(exc) or train_routes._generic(exc, "starting a run")
 
     arch       = task.get("model_arch") or {}
     input_dim  = int(arch.get("input_dim", 10))
@@ -546,12 +567,12 @@ def run_simulation(task_id):
         for p in TabularMLP(input_dim, hidden, output_dim, ml_task).parameters()
     )
     sigma = noise_mult * clip_norm
+    n_sites = sum(1 for px, _ in partitions if len(px))
     snr_note = (
-        f"σ={sigma:.3f}, C={clip_norm}, params={n_params}. "
-        f"Per-coord noise ≈ {sigma/np.sqrt(n_params):.4f} vs "
-        f"max per-coord delta ≈ {clip_norm/np.sqrt(n_params):.4f}. "
-        + ("SNR < 1 — increase ε for better convergence."
-           if sigma > clip_norm else "SNR ≥ 1 — good privacy-utility tradeoff.")
+        f"Noise multiplier z={noise_mult:.3f}, clip norm C={clip_norm:g}, {n_params} weights, {n_sites} sites. Noise is added once "
+        f"to the sum of the clipped updates (std z*C={sigma:.3g}), so the mean update has noise of std z*C/{n_sites}="
+        f"{sigma / max(n_sites, 1):.3g} on every weight; no update can be larger than C={clip_norm:g}. The server sees every site's "
+        f"un-noised clipped update here: the epsilon assumes a trusted server."
     )
 
     model = TabularMLP(input_dim=input_dim, hidden_dims=hidden,
@@ -565,7 +586,6 @@ def run_simulation(task_id):
         fl_db.create_round(g.db, task_id, rnd)
 
         client_deltas = []
-        client_sizes  = []
         for (px, py) in partitions:
             if len(px) == 0:
                 continue
@@ -573,15 +593,11 @@ def run_simulation(task_id):
                 model, global_weights, px, py,
                 epochs=5, lr=0.01, mu=mu, task=ml_task
             )
-            # DP-FL: clip the WEIGHT DELTA, not the full weights.
-            delta = local_w - global_weights
-            clipped_delta = clip_gradients(delta, clip_norm)
-            noised_delta  = add_gaussian_noise_dp(clipped_delta, noise_mult, clip_norm)
-            client_deltas.append(noised_delta)
-            client_sizes.append(len(px))
+            client_deltas.append(local_w - global_weights)
 
-        # Aggregate noised deltas and apply to global model
-        agg_delta    = fedprox_aggregate(client_deltas, client_sizes)
+        # DP-FL: clip every site's WEIGHT DELTA, sum, add the Gaussian noise ONCE to the sum, divide by the number of sites
+        # (equal weights). This is the mechanism the accountant models; noising each site separately was not.
+        agg_delta, _stats = dp_aggregate(client_deltas, clip_norm, noise_mult)
         global_weights = global_weights + agg_delta
 
         # Detect divergence — NaN/Inf means noise overwhelmed signal entirely
@@ -600,6 +616,7 @@ def run_simulation(task_id):
         val_loss = eval_loss(model, global_weights, X_val, y_val, task=ml_task)
 
         eps_spent = dp_round.central_epsilon_after(noise_mult, dp_delta, rnd)
+        # the synthetic simulation is bound to no dataset, so nothing is charged; ``epsilon_spent`` is the composed replace-one epsilon
 
         fl_db.store_aggregated_weights(
             g.db, task_id, rnd,
@@ -621,6 +638,9 @@ def run_simulation(task_id):
         "epsilon_spent": total_eps,
         "status": "completed",
         "snr_diagnostic": snr_note,
+        "privacy": {"epsilon": total_eps, "delta": dp_delta, "noise_multiplier": noise_mult, "clip_norm": clip_norm,
+                    "sites": n_sites, "sigma_mean": sigma / max(n_sites, 1), "sensitivity": "2C: replacing one patient",
+                    "aggregator_sees_unnoised_updates": True},
         "rounds": round_results,
     }), 200
 
@@ -676,3 +696,8 @@ def export_params(task_id):
     fl_db.purge_round_weights(g.db, task_id)
 
     return jsonify({"parameter_set_id": ps_id, "name": name}), 201
+
+
+from . import train_routes  # noqa: E402 — registers the dataset-training routes on this blueprint
+
+train_routes.register(routes)

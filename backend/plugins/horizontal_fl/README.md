@@ -14,7 +14,22 @@ Migrated from `src/federated/` in Phase 5 of the plugin migration (see
   the server decrypts in memory, clips to L2 norm, adds Gaussian DP noise, and
   aggregates. Raw gradients never touch disk.
 - **Simulation** — runs all FL rounds in-process against a synthetic
-  Dirichlet-partitioned dataset.
+  Dirichlet-partitioned dataset (`POST /fl/tasks/<id>/simulate`; a task that is running or finished is refused with 400).
+- **Training on datasets** (`/fl/train`, `train_routes.py`, `training.py`, `dpsgd.py`, `runner.py`) — the owner's own
+  standardised or protected datasets are the sites. A training contract (computed from the TRAINING rows only; 20% of every
+  site's rows are held out first) says which standard concepts feed a linear model. Each hospital runs record-level DP-SGD
+  (Poisson sampling, per-patient clipping, Gaussian noise added at the hospital, closed-form per-example gradients for the linear
+  model), the server only averages. Epsilon is accounted per hospital with a Renyi accountant and converted from add/remove to
+  replace-one by applying the definition twice, (eps, delta) -> (2 eps, (1 + e^eps) delta), with delta calibrated so the
+  converted delta is 1e-5; each hospital's chain of budgets is charged its own per-round increment, all hospitals in one
+  transaction per round. The clip, batch, learning rate and steps are fixed defaults, never tuned on a user's data. The epsilon
+  covers a hospital's training rows and its SGD updates; the contract's shared statistics (means, standard deviations, counts)
+  and the scores on the held-out rows are exact numbers outside it. A site with fewer than 100 training patients (after the 20%
+  hold-out, rows with no target dropped) is shown as `too_small` in the contract and refused when a run starts.
+- **Real submission path** (`/gradients`) — still adds its noise at the server: the server sees every client's un-noised clipped
+  update, and the noise is accounted at sensitivity 2C (replace-one), so it is twice what the earlier accounting assumed. It
+  charges the per-round increment (the earlier code charged the cumulative epsilon every round, about 6.9 times the epsilon of a
+  10-round run) and refuses early when the chain cannot take it. Client-side DP-SGD for real clients is not built yet.
 - **Export** — task config / round log as JSON or CSV; final weights can be
   exported into a PBPK parameter set.
 
