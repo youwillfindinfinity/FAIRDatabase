@@ -164,7 +164,7 @@ def test_overlay_and_hooks_render_on_the_board(client, monkeypatch):
 
 def _template_text():
     out = []
-    for root in (PLUGIN / "templates", FRONTEND):
+    for root in (PLUGIN / "templates", FRONTEND, PLUGIN.parent / "horizontal_fl" / "templates"):
         for p in root.rglob("*.html"):
             out.append(p.read_text(encoding="utf-8"))
     return "\n".join(out)

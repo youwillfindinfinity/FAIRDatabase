@@ -33,6 +33,7 @@
         {% endfor %}
       </ul>
       <a href="{{ url_for('dashboard_routes.search') }}">Search your datasets</a>
+      {% if fl_available %}<br><a href="{{ url_for('horizontal_fl_routes.train_page') }}" data-guide="fl">Train a model across these sites (federated learning)</a>{% endif %}
       {% if not held and examples|selectattr("role", "equalto", "held_back")|list %}
         <form method="post" action="{{ url_for('pipeline_demo_routes.add_site') }}" class="mt-2">{{ csrf_input() }}
           <button type="submit" class="btn btn-secondary-custom" data-guide="add-site">Add another site</button>

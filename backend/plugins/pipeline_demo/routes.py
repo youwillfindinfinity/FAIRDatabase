@@ -8,6 +8,7 @@ from werkzeug.exceptions import HTTPException
 from flask import (
     Blueprint,
     abort,
+    current_app,
     flash,
     g,
     jsonify,
@@ -18,7 +19,7 @@ from flask import (
     url_for,
 )
 
-from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, guests, overlays, trace
+from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, guests, jobs as kernel_jobs, overlays, trace
 from kernel.auth import login_required
 from kernel.trace import PILLARS
 
@@ -370,6 +371,14 @@ def dataset_identifiers(dataset_id):
                            user_email=session.get("email", ""))
 
 
+def _announce_pending_work():
+    """Let the features announce what finished while nothing was polling (a training run): their events are emitted now, once each."""
+    try:
+        kernel_jobs.announce(g.db, g.user)
+    except Exception:  # noqa: BLE001 — the board must load
+        recorder._safe_rollback(g.db)
+
+
 @routes.get("/board")
 @login_required(*DEMO_ROLES)
 def board():
@@ -377,6 +386,7 @@ def board():
     if ctx is None:
         return redirect(url_for("pipeline_demo_routes.start"))
     row, story, completed = ctx
+    _announce_pending_work()
     state = board_state(story, completed, row["mode"])
     pillars = [p for p in PILLARS if any(a.pillar == p for a in story.acts)]
     pillar = request.args.get("pillar")
@@ -410,12 +420,14 @@ def board():
     examples = ([{"site": ref.name, "role": ref.role, "path": str(p.resolve()) if show_paths else p.name}
                  for ref, p in datasets_generate.site_files(story.dataset)] if has_data else [])
     datasets = loading.session_datasets(g.db, row["id"])
-    # Show me points at the first dataset; for the unit mission, at the first one that needs a conversion
-    guide_dataset_id = datasets[0]["dataset_id"] if datasets else None
+    versions = loading.standardised_versions(g.db, row["id"])
+    # Show me points at the first dataset without a standardised copy (a site added later), else at the first one;
+    # for the unit mission, at the first one that needs a conversion
+    guide_dataset_id = next((d["dataset_id"] for d in datasets if d["dataset_id"] not in versions),
+                            datasets[0]["dataset_id"] if datasets else None)
     if datasets and current is not None and current.event == "standardise.units_harmonised":
         guide_dataset_id = loading.unit_conversion_dataset(
             g.db, g.user, [d["dataset_id"] for d in datasets]) or guide_dataset_id
-    versions = loading.standardised_versions(g.db, row["id"])
     # FAIR scores use the standardisation of Act 2: Show me points at the first dataset that has a standardised copy
     fair_guide_dataset_id = next((d["dataset_id"] for d in datasets if d["dataset_id"] in versions),
                                  datasets[0]["dataset_id"] if datasets else None)
@@ -430,6 +442,7 @@ def board():
         guide_dataset_id=guide_dataset_id,
         fair_guide_dataset_id=fair_guide_dataset_id,
         gdpr_targets=gdpr_targets, gdpr_guide_dataset_id=gdpr_guide_dataset_id,
+        fl_available="horizontal_fl_routes" in current_app.blueprints,
         protected=loading.protected_copies(g.db, g.user, list(gdpr_targets.values())),
         fair_scores=loading.fair_scores(g.db, g.user, [d["dataset_id"] for d in datasets]),
         has_data=has_data,

@@ -13,6 +13,8 @@ counts, never column names. ``task_id`` is a string because both
 ``_fd.fl_tasks.id`` and ``_fd.vfl_tasks.id`` are UUIDs; ``dataset_id`` is an
 integer (``_fd.metadata_tables.id``).
 
+An event marked ``drawer_only`` only feeds the "behind the scenes" drawer (no mission waits for it).
+
 Any event may also carry ``prepared: true`` (the platform did the work for the user when a track started; such an event
 completes no mission).
 
@@ -84,6 +86,24 @@ EVENTS = {
         "fields": {"dataset_id": int, "epsilon": float, "epsilon_per_column": float, "columns": int, "n": int},
         "data_fields": [],
     },
+    "fl.contract_checked": {
+        "pillar": "fl",
+        "fields": {"sites": int, "inputs": int, "left_out": int, "sites_ok": int, "sites_imputed": int, "sites_left_out": int,
+                   "sites_too_small": int, "input_dim": int, "contract": str},
+        "drawer_only": True,
+        # the contract as JSON: concept names, encodings, units, flags and the status of every site, WITHOUT the shared statistics
+        # (only the owner's drawer shows it; the chat guide never gets it, like the pseudonym example of plan 4)
+        "data_fields": ["contract"],
+    },
+    "fl.round_finished": {
+        "pillar": "fl",
+        "fields": {"task_id": str, "round": int, "rounds": int, "clip_norm": float, "noise_multiplier": float, "noise_multiplier_min": float,
+                   "sigma": float, "sampling_rate": float, "batch": int, "local_steps": int, "epsilon_round": float, "epsilon_total": float,
+                   "rmse": float, "r2": float},
+        "optional": ["rmse", "r2"],            # a classification run has neither: the fields are left out, never written as 0.0
+        "drawer_only": True,
+        "data_fields": [],
+    },
     "fl.training_finished": {
         "pillar": "fl",
         "fields": {
@@ -128,8 +148,9 @@ def check_technical(event: str, technical: dict) -> list[str]:
         return [f"unknown event {event!r}"]
     problems = []
     fields = spec["fields"]
+    optional = set(spec.get("optional", ()))
     for name in fields:
-        if name not in technical:
+        if name not in technical and name not in optional:
             problems.append(f"{event}: missing field {name!r}")
     for name, value in technical.items():
         if name == "prepared" and type(value) is bool:

@@ -23,22 +23,40 @@ act:
       hints:
         - The training contract shows what each hospital has to supply.
         - Compare the federated line with "each hospital alone".
+        - 'Every hospital has to be standardised first; the page says which one is not and links to it.'
+        - 'Each round spends privacy budget at every hospital: give the sites a budget first.'
       complete_when:
         event: fl.training_finished
         where: {status: {eq: completed}, sites: {gte: 3}}
+      guide:
+        - {page: /demo/board, target: "guide:fl", say: "Open the training page."}
+        - {page: /fl/train, target: "guide:fl-sites", action: look, say: "Tick the three hospitals. A hospital that is not standardised says so and links to the standardise page."}
+        - {page: /fl/train, target: "guide:fl-check-contract", say: "Check the training contract: which concepts every hospital feeds to the model."}
+        - {page: /fl/train, target: "guide:fl-contract", action: look, say: "Each hospital is complete, imputed with a missing-flag, or left out. Identifiers are never inputs."}
+        - {page: /fl/train, target: "guide:fl-enrol", say: "Training spends privacy budget at every hospital. Give each one a total of 20."}
+        - {page: /fl/train, target: "guide:fl-start", say: "Train. In every round each hospital adds its own noise to its own training steps and is charged for it."}
+        - {page: /fl/train, target: "guide:fl-results", action: look, say: "Compare the federated line with the pooled reference and each hospital alone."}
     - slug: add-site
       title: Add another site
       kind: side
       minutes: 2
       briefing: >
         A fourth hospital wants to join, with its own patients. Add it and see
-        whether the model gets better.
+        what changes: the score, the noise of each hospital and what each one pays.
       hints:
         - 'It is checked against the same training contract first.'
-        - 'Extra sites usually help most when each site alone has few patients.'
+        - 'With this generated data the score hardly changes (each hospital alone already does nearly as well); what changes is the noise: the new, smaller hospital adds more of it, so that it pays the same epsilon as the others for its own patients.'
+        - 'Each site has to be standardised like the others, and the budget of the new site has to be set.'
       complete_when:
         event: fl.site_added
         where: {sites: {gte: 4}}
+      guide:
+        - {page: /demo/board, target: "guide:add-site", say: "Add the fourth hospital to your data."}
+        - {page: /demo/board, target: "guide:standardise", say: "Standardise it like the others (the training page links here as well)."}
+        - {page: /fl/train, target: "guide:fl-sites", action: look, say: "Tick all four hospitals this time."}
+        - {page: /fl/train, target: "guide:fl-check-contract", say: "It is checked against the same contract first."}
+        - {page: /fl/train, target: "guide:fl-start", say: "Train again; the new run is shown next to the previous one (the new hospital's held-out rows join the scoring)."}
+        - {page: /fl/train, target: "guide:fl-results", action: look, say: "The earlier run is the second line in the first chart."}
     - slug: split-by-lab
       title: Split by lab, not by patient
       kind: side

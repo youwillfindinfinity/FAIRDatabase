@@ -69,9 +69,11 @@ def test_every_story_event_is_in_the_catalogue():
                     )
 
 
-def test_every_catalogue_event_is_used_by_a_story():
+def test_every_catalogue_event_is_used_by_a_story_or_is_marked_as_drawer_only():
     used = {m.event for s in load_stories().values() for m in s.missions()}
-    assert set(EVENTS) <= used, sorted(set(EVENTS) - used)
+    drawer_only = {e for e, spec in EVENTS.items() if spec.get("drawer_only")}
+    assert set(EVENTS) <= used | drawer_only, sorted(set(EVENTS) - used - drawer_only)
+    assert drawer_only == {"fl.contract_checked", "fl.round_finished"}          # they feed the drawer, no mission waits for them
 
 
 def test_every_mission_has_at_least_two_hints():
