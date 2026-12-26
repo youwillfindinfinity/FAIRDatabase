@@ -21,11 +21,13 @@ from flask import (
 
 from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, guests, jobs as kernel_jobs, overlays, trace
 from kernel.auth import login_required
+from kernel.limits import limiter, user_key
 from kernel.trace import PILLARS
 
 from . import loading, prepare as prepare_data, recorder
 from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
+from .prepare import BUDGET_SPENT
 from .progress import board_state
 from .story import load_stories
 
@@ -33,6 +35,10 @@ from .story import load_stories
 DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 
 DATA_ROLES = ("admin", "curator", "tester")
+
+IDENTIFIERS_NOTED = ("Thanks, noted. Patient numbers were replaced by a keyed hash when the data was loaded. Names and "
+                     "other identifying columns are still in the loaded data (only you can see it); the protected copy "
+                     "made in the GDPR track removes or generalises them.")
 
 _log = logging.getLogger(__name__)
 _mode_warned = False
@@ -114,9 +120,11 @@ def _cards(logged_in):
 
     def card(story, reusable):
         slugs = {m.slug for m in story.missions() if mode == "local" or not m.local_only}
+        rows = reusable.get(story.starts_from)
+        spent = bool(rows) and loading.spends_budget(story) and loading.budget_spent(g.db, g.user, rows)
         return {"story": story, "minutes": story.main_minutes(mode), "total": len(slugs),
                 "done": len(slugs & progress.get(story.slug, set())),
-                "can_continue": story.starts_from in reusable}
+                "can_continue": bool(rows) and not spent, "note": BUDGET_SPENT if spent else None}
 
     worlds = []
     for world in sorted((s for s in stories.values() if s.track is None), key=lambda s: s.title):
@@ -156,13 +164,35 @@ def stories():
     return _render_start(logged_in=True)
 
 
+def _fresh_copy_refused(story, keep):
+    """Would starting this track make a copy of the sample data beyond the cap? Asked before the open session is ended;
+    ``loading.load_sites`` checks again under a lock."""
+    if story.starts_from == "none" or getattr(g, "role", None) == "accessor":
+        return False
+
+    def check():
+        if keep:
+            rows = loading.reusable_datasets(g.db, g.user, story).get(story.starts_from)
+            if rows and not (loading.spends_budget(story) and loading.budget_spent(g.db, g.user, rows)):
+                return False
+        with g.db.cursor() as cur:
+            return loading.copies_at_cap(cur, g.user, story, loading.main_sites(story))
+
+    return _quietly(check, False)
+
+
 @routes.post("/sessions")
 @login_required(*DEMO_ROLES)
+@limiter.limit("20 per minute", key_func=user_key)
 def start_session():
     slug = (request.form.get("story") or "").strip()
     story = load_stories().get(slug)
     if story is None or not story.available:
         abort(400, description="Unknown story")
+    keep = request.form.get("data") == "keep"
+    if _fresh_copy_refused(story, keep):
+        flash(loading.TOO_MANY, "warning")
+        return redirect(url_for("pipeline_demo_routes.stories"))
     mode = "hosted" if guests.is_guest_account() else demo_mode()
     if g.role == "visualizer":
         # By design the promotion is committed on its own, before the session starts.
@@ -183,7 +213,6 @@ def start_session():
     session["demo_session_id"] = session_id       # before preparing: its events belong to this session
     if story.starts_from != "none":
         if g.role in DATA_ROLES:
-            keep = request.form.get("data") == "keep"
             for category, message in prepare_data.prepare(g.db, session_id, g.user, story, keep):
                 flash(message, category)
         else:
@@ -249,7 +278,7 @@ NOT_PREPARED = "The demo files could not be prepared on this server; ask an admi
 def _load_failed(exc):
     """Flash a plain message for a failed load; the detail (it may hold server paths) goes to the log."""
     recorder._safe_rollback(g.db)
-    if isinstance(exc, loading.NotSetUp):
+    if isinstance(exc, (loading.NotSetUp, loading.TooManyCopies)):
         flash(str(exc), "warning")
     else:
         _log.warning("loading the demo data failed: %s", exc)
@@ -363,7 +392,7 @@ def dataset_identifiers(dataset_id):
             trace.emit("intake.identifiers_reviewed",
                        plain="You reviewed which columns can identify people.",
                        technical={"dataset_id": dataset_id, **counts}, pillar="intake")
-            flash("Thanks, noted. Names are removed and patient numbers hashed before anything is shared.", "info")
+            flash(IDENTIFIERS_NOTED, "info")
         else:
             flash("You have already confirmed this dataset.", "info")
         return _board()
@@ -469,10 +498,10 @@ def _guide_json(mission):
 
 def _side_guides(story, cur, completed, mode):
     """Show me steps of the unfinished side missions in the current act (story strings only)."""
-    if cur is None:
+    if cur is None and not story.track:
         return []
     out = []
-    for m in story.act_of(cur.slug).missions:
+    for m in (story.act_of(cur.slug) if cur else story.acts[0]).missions:     # a finished track keeps its one act
         if m.kind != "side" or m.slug in completed or not m.guide:
             continue
         if m.local_only and mode != "local":
@@ -492,7 +521,7 @@ def api_state():
     cur = story.mission(st.current_mission) if st.current_mission else None
     return jsonify({
         "active": True,
-        "story": {"slug": story.slug, "title": story.title},
+        "story": {"slug": story.slug, "title": story.title, "track": bool(story.track)},
         "completed": sorted(st.completed),
         "unlocked_acts": list(st.unlocked_acts),
         "missions_done": st.missions_done,

@@ -35,10 +35,10 @@ act:
       kind: main
       minutes: 1
       briefing: >
-        Before anything else: which of these columns could point to a real
-        mother or child? The platform has flagged them. Check its suggestions:
-        names will be removed and patient numbers hashed before anything is
-        stored.
+        Which of these columns could point to a real mother or child? Check the columns the platform
+        flagged. Patient numbers are replaced by a keyed hash when the data is loaded; names and
+        other identifying columns are still in the loaded data (only you can see it), and the
+        protected copy made in the GDPR track removes or generalises them.
       hints:
         - 'Names and patient numbers identify someone on their own.'
         - 'A birth date plus a postcode can identify someone too, in combination.'

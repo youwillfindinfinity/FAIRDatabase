@@ -10,7 +10,7 @@ import functools
 import logging
 import re
 
-from kernel import datasets as kd, fair as kf, gdpr as kg, privacy, standardise as ks
+from kernel import datasets as kd, fair as kf, fl as kfl, gdpr as kg, privacy, standardise as ks
 
 from . import recorder
 from .datasets import generate
@@ -20,7 +20,8 @@ __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hid
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
            "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
            "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed",
-           "assert_gdpr_erased", "protected_copies", "reusable_datasets", "link_datasets", "main_sites"]
+           "assert_gdpr_erased", "protected_copies", "reusable_datasets", "link_datasets", "main_sites",
+           "MAX_SETS", "TOO_MANY", "TooManyCopies", "copies_at_cap", "spends_budget", "budget_spent"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -36,6 +37,22 @@ class NotSetUp(LoadError):
 
 
 NOT_SET_UP = "Demo data loading is not set up on this database yet; ask an admin."
+
+
+MAX_SETS = 4                             # copies of one site's sample data a user may keep
+TOO_MANY = (f"You already have {MAX_SETS} copies of this sample data, so no new one is made. Choose \"Continue with my "
+            "data\", or use \"Delete my demo history and demo data\" to start over.")
+
+
+class TooManyCopies(LoadError):
+    """The user has as many copies of the sample data as they may keep."""
+
+
+def _refuse_extra_copy(cur, owner_id, story, sites):
+    """Under an owner-keyed lock (held until commit), so two requests cannot both pass the count."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_copies:{owner_id}",))
+    if copies_at_cap(cur, owner_id, story, sites):
+        raise TooManyCopies(TOO_MANY)
 
 
 def _exists(cur, name) -> bool:
@@ -139,6 +156,9 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
                 raise NotSetUp(NOT_SET_UP)
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
             have = _have(cur, session_id)
+            new = [site.name for site, _ in files if site.name not in have]
+            if new:
+                _refuse_extra_copy(cur, owner_id, story, new)
             for site, path in files:
                 if site.name not in have:
                     done.append((site, _load_one(cur, session_id, owner_id, story, site, path)))
@@ -160,6 +180,7 @@ def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
             if site.name in _have(cur, session_id):
                 db.commit()
                 return False
+            _refuse_extra_copy(cur, owner_id, story, [site.name])
             _load_one(cur, session_id, owner_id, story, site, path)
         db.commit()
     except Exception:
@@ -423,8 +444,9 @@ def _world_slugs(story) -> list:
 def reusable_datasets(db, owner_id, story) -> dict:
     """The user's datasets of this story's world from earlier sessions that a track can continue with.
 
-    ``{"loaded": rows}`` when every starting site is there, and also ``{"standardised": rows}`` when every one of them
-    has a standardised copy; per site the newest dataset that qualifies. A missing key: that state is not available.
+    ``{"loaded": rows}`` when every starting site is there as loaded, never standardised, and ``{"standardised": rows}``
+    when every one has a standardised copy; per site the newest dataset that qualifies. A missing key: that state is not
+    available.
     """
     sites = main_sites(story)
     with db.cursor() as cur:
@@ -441,11 +463,41 @@ def reusable_datasets(db, owner_id, story) -> dict:
             cur, "SELECT source_dataset_id FROM _fd.dataset_versions WHERE owner_id = %s AND kind = 'standardised'",
             (owner_id,))}
     out = {}
-    for state, ok in (("loaded", lambda m: True), ("standardised", lambda m: m["dataset_id"] in copied)):
+    for state, ok in (("loaded", lambda m: m["dataset_id"] not in copied), ("standardised", lambda m: m["dataset_id"] in copied)):
         found = [next((m for m in markers if m["site"] == site and ok(m)), None) for site in sites]
         if sites and all(found):
             out[state] = found
     return out
+
+
+def copies_at_cap(cur, owner_id, story, sites) -> bool:
+    """Has the user ``MAX_SETS`` datasets of any of these sites of the story's world? A linked dataset counts once."""
+    cur.execute(
+        f"SELECT d.site, count(DISTINCT d.dataset_id) FROM {_MARKER} d "
+        "JOIN _fd.pipeline_demo_sessions s ON s.id = d.session_id "
+        "WHERE d.owner_id = %s AND s.story_slug = ANY(%s) GROUP BY d.site",
+        (owner_id, _world_slugs(story)),
+    )
+    counts = dict(cur.fetchall())
+    return any(counts.get(site, 0) >= MAX_SETS for site in sites)
+
+
+def spends_budget(story) -> bool:
+    """A track whose missions train models: continuing needs privacy budget left."""
+    return story.track is not None and any(act.pillar == "fl" for act in story.acts)
+
+
+def budget_spent(db, owner_id, rows) -> bool:
+    """Has any of these datasets' chains less privacy budget left than one default training run needs? A chain without a
+    budget is not spent (it can still be given one). True when it cannot be read: fresh data always works."""
+    try:
+        with db.cursor() as cur:
+            left = [kfl.remaining(cur, [r["dataset_id"]], owner_id) for r in rows]
+    except Exception:  # noqa: BLE001
+        recorder._safe_rollback(db)
+        _log.warning("could not read the privacy budgets of earlier demo data", exc_info=True)
+        return True
+    return any(x is not None and x + 1e-9 < kfl.DEFAULT_RUN_EPSILON for x in left)
 
 
 def link_datasets(db, session_id, owner_id, rows) -> None:

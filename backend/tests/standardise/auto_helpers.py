@@ -15,7 +15,7 @@ def raw_site(name):
 
 def expected(name):
     patient_col, header, rows = raw_site(name)
-    maps = [Mapping(c, s.concept, s.unit) for c, s in headers.suggest_columns(header).items()]
+    maps = [Mapping(c, s.concept, headers.unit_for(c, s.concept)) for c, s in headers.suggest_columns(header).items()]
     analysis = pipeline.analyse(header, rows, maps)
     out = pipeline.apply(analysis, maps, {g.key: "missing" for g in analysis.groups.values()}, patient_col)
     return out.header, [["" if v is None else v for v in r] for r in out.rows], out.dictionary

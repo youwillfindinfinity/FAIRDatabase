@@ -197,11 +197,32 @@ def warn_if_off_catalogue(ev) -> None:
         _log.debug("catalogue check failed", exc_info=True)
 
 
+def _older_run(cur, ev, started_at) -> bool:
+    """A training run created before this session started (announced late): it belongs to no mission of this session."""
+    task_id = ev.technical.get("task_id")
+    if ev.pillar != "fl" or not task_id or started_at is None:
+        return False
+    cur.execute("SAVEPOINT pd_run")
+    try:
+        cur.execute("SELECT to_regclass('_fd.fl_task_runs')")
+        found = cur.fetchone()
+        row = None
+        if found and found[0]:
+            cur.execute("SELECT created_at >= %s FROM _fd.fl_task_runs WHERE task_id = %s", (started_at, task_id))
+            row = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT pd_run")
+    except Exception:  # noqa: BLE001
+        cur.execute("ROLLBACK TO SAVEPOINT pd_run")
+        _log.warning("could not tell when a training run started", exc_info=True)
+        return False
+    return row is not None and not row[0]
+
+
 def record_events(db, session_id, owner_id, events) -> list:
     """Store ``events`` for the owner's session; return the missions they complete."""
     with db.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
-            "SELECT story_slug, mode FROM _fd.pipeline_demo_sessions "
+            "SELECT story_slug, mode, started_at FROM _fd.pipeline_demo_sessions "
             "WHERE id = %s AND owner_id = %s AND ended_at IS NULL",
             (session_id, owner_id),
         )
@@ -221,6 +242,8 @@ def record_events(db, session_id, owner_id, events) -> list:
     newly = []
     with db.cursor() as cur:
         for ev in events:
+            if _older_run(cur, ev, row.get("started_at")):
+                continue
             warn_if_off_catalogue(ev)
             if stored >= _MAX_EVENTS:
                 if not capped_logged:

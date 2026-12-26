@@ -45,9 +45,11 @@ function makeEnv() {
                "pd-hint", "pd-progress", "pd-pillar", "pd-toast", "pd-events", "pd-hint-btn"];
   const els = Object.fromEntries(ids.map(i => [i, new El(i)]));
   const docListeners = {};
+  const nodes = {};
   const document = {
     hidden: false, body: new El("body"),
     getElementById: id => els[id] || null,
+    querySelector: s => nodes[s] || null,
     createElement: () => new El("new"),
     addEventListener: (t, f) => { docListeners[t] = f; },
   };
@@ -68,7 +70,7 @@ function makeEnv() {
     }
     return Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: () => Promise.resolve(body) });
   };
-  const env = { els, document, docListeners, queues, calls, sessionStorage, fetchF, setTimeoutF, clearTimeoutF,
+  const env = { nodes, els, document, docListeners, queues, calls, sessionStorage, fetchF, setTimeoutF, clearTimeoutF,
     async step(ms) {
       const target = now + ms;
       for (;;) {
@@ -123,6 +125,21 @@ const ev = id => ({ id, event: "e", pillar: "intake", plain: "p" + id, technical
   await e.start();
   e.els["pd-drawer-btn"].listeners.click(); await flush();
   out.p = e.els["pd-events"].children.map(item => item.children.map(c => c.textContent));
+
+  // a finished track: no current mission, the side guide of its act still points at its step
+  const over = (track, sides) => ({ active: true, story: { slug: "pfas-fl", title: "FL", track }, completed: [],
+    missions_done: 0, missions_total: 2, badges: 0, current: null, side_guides: sides });
+  const sides = [{ mission: "add-site", title: "Add", steps: [{ page: "/", selector: "#go", say: "Add the site.", action: "click", value: null }] }];
+  out.q = [];
+  for (const [track, list] of [[true, sides], [false, []]]) {
+    e = makeEnv();
+    const node = new El("go"); node.getBoundingClientRect = () => ({ width: 10, height: 10, top: 1, left: 1, bottom: 11 });
+    e.nodes["#go"] = node;
+    e.queues.state.push(over(track, list));
+    await e.start();
+    out.q.push({ title: e.els["pd-title"].textContent,
+                 guide: e.document.body.children.flatMap(n => [n, ...n.children]).map(n => n.textContent).filter(Boolean) });
+  }
 
   e = makeEnv();
   e.queues.state.push(state(["a"], "b"), { active: false });
@@ -213,6 +230,13 @@ def results(tmp_path_factory):
 def test_a_prepared_event_is_labelled_in_the_drawer(results):
     newest, older = results["p"]                      # newest first
     assert "prepared for you" in newest and "prepared for you" not in older
+
+
+def test_a_finished_track_points_at_its_side_mission_and_says_the_track_is_complete(results):
+    track, run_through = results["q"]
+    assert track["title"] == "This track is complete"
+    assert "Add the site." in track["guide"] and "Side mission: Step 1 of 1" in track["guide"]
+    assert run_through["title"] == "Main story complete" and run_through["guide"] == []
 
 
 def test_first_state_does_not_toast(results):

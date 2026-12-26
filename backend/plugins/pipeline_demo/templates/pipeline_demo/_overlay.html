@@ -160,14 +160,14 @@
     document.body.classList.add("pd-active");
   }
 
-  function showCurrent(cur) {
+  function showCurrent(cur, track) {
     var chip = el("pd-pillar");
     if (!cur) {
       hints = []; hintIndex = 0; hintSlug = null;
       text("pd-hint", "");
       chip.className = "pd-chip"; chip.textContent = "Demo";
       overlay.style.removeProperty("--pd-c");
-      text("pd-title", "Main story complete"); text("pd-briefing", "");
+      text("pd-title", track ? "This track is complete" : "Main story complete"); text("pd-briefing", "");
       return;
     }
     titles[cur.slug] = cur.title;
@@ -186,7 +186,7 @@
     activate();
     checkToast(s);
     text("pd-progress", s.missions_done + "/" + s.missions_total + " missions · " + s.badges + " badges");
-    showCurrent(s.current);
+    showCurrent(s.current, s.story && s.story.track);
     setGuide(s);
     layout();
   }
@@ -427,13 +427,13 @@
     if (guideBtn) guideBtn.setAttribute("aria-pressed", guideOn ? "true" : "false");
     setNote("", null);
     guideActive = null;
-    if (!guideOn || stopped || isOpen() || !guideKey) { removeGuideEls(); return; }
+    if (!guideOn || stopped || isOpen() || (!guideKey && !guideSides.length)) { removeGuideEls(); return; }
     var path = win && win.location ? win.location.pathname : "/";
-    var main = candidates(false), sides = candidates(true);
+    var main = guideKey ? candidates(false) : [], sides = candidates(true);
     var hereMain = main.filter(function (c) { return path.indexOf(c.step.page) === 0; });
     var chosen = pick(main, path);
     if (!chosen && !hereMain.length) chosen = pick(sides, path);
-    if (!chosen && !guideSteps.length) {
+    if (!chosen && guideKey && !guideSteps.length) {
       // No guide for this mission at all: never go quiet.
       if (path === "/demo/board" || path.indexOf("/demo/board/") === 0) {
         var target = find('[data-guide="current-mission"]');

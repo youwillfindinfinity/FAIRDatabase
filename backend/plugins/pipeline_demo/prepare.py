@@ -7,10 +7,12 @@ from kernel import standardise as ks
 
 from . import loading, recorder
 
-__all__ = ["prepare", "PREPARE_FAILED"]
+__all__ = ["prepare", "PREPARE_FAILED", "BUDGET_SPENT"]
 
 PREPARE_FAILED = ("The data for this track could not be fully prepared. What was loaded is kept; you can finish the "
                   "steps yourself from the board.")
+BUDGET_SPENT = ("Your earlier data has too little privacy budget left for another training run, so this track starts "
+                "with fresh data.")
 CONTINUED = "Your datasets from an earlier session are ready to use."
 LOADED = "We loaded the three hospitals' synthetic files for you."
 STANDARDISED = ("We loaded and standardised the data for you: the suggested terms and units, and problem values set "
@@ -39,19 +41,25 @@ def prepare(db, session_id, owner_id, story, keep) -> list:
     of this world when they are in the needed state, else prepare fresh copies. Never raises."""
     if story.starts_from == "none":
         return []
+    notes = []
     try:
         if keep:
             rows = loading.reusable_datasets(db, owner_id, story).get(story.starts_from)
-            if rows:
+            if rows and loading.spends_budget(story) and loading.budget_spent(db, owner_id, rows):
+                notes.append(("info", BUDGET_SPENT))
+            elif rows:
                 loading.link_datasets(db, session_id, owner_id, rows)
                 return [("info", CONTINUED)]
         with recorder.preparing():
             loading.load_sites(db, session_id, owner_id, story, ("main", "party"))
             if story.starts_from == "standardised":
                 _standardise(db, session_id, owner_id)
-                return [("info", STANDARDISED)]
-        return [("info", LOADED)]
+                return notes + [("info", STANDARDISED)]
+        return notes + [("info", LOADED)]
+    except loading.TooManyCopies as exc:
+        recorder._safe_rollback(db)
+        return notes + [("warning", str(exc))]
     except Exception:  # noqa: BLE001 — a plain sentence; the detail (it may hold server paths) goes to the log
         recorder._safe_rollback(db)
         _log.exception("preparing the data of a demo session failed")
-        return [("warning", PREPARE_FAILED)]
+        return notes + [("warning", PREPARE_FAILED)]

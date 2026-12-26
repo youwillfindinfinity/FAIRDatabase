@@ -214,7 +214,8 @@ def test_a_failed_load_is_a_plain_message(prep, monkeypatch):
 def test_reusable_datasets_picks_the_newest_copy_of_every_main_site(monkeypatch):
     markers = [("St. Elara Hospital", "main", 11, "t11"), ("Ridgeway Medical Centre", "main", 12, "t12"),
                ("Harbourview Clinic", "main", 13, "t13"), ("St. Elara Hospital", "main", 1, "t1"),
-               ("Northgate Hospital", "held_back", 14, "t14")]
+               ("Northgate Hospital", "held_back", 14, "t14"), ("Ridgeway Medical Centre", "main", 2, "t2"),
+               ("Harbourview Clinic", "main", 3, "t3")]
 
     class C(Cur):
         def fetchall(self):
@@ -231,7 +232,7 @@ def test_reusable_datasets_picks_the_newest_copy_of_every_main_site(monkeypatch)
     db = DB()
     db.cursor = lambda **kw: C(db)
     found = loading.reusable_datasets(db, USER, load_stories()["pfas-gdpr"])
-    assert [r["dataset_id"] for r in found["loaded"]] == [11, 12, 13]
+    assert [r["dataset_id"] for r in found["loaded"]] == [11, 2, 3]       # the newest without a copy
     assert [r["dataset_id"] for r in found["standardised"]] == [1, 12, 13]     # the newest one that has a copy
     sql, params = next(s for s in db.sql if "pipeline_demo_datasets d" in s[0])
     assert params[0] == USER and set(params[1]) == {"pfas", *(f"pfas-{t}" for t in TRACKS)}
@@ -286,7 +287,7 @@ def test_the_menu_shows_six_tracks_and_the_run_through(client):
         card = html.split(f'id="pd-track-{s.slug}"', 1)[1].split("</li>", 1)[0]
         assert s.title in card
         if s.available:
-            assert f'value="{s.slug}"' in card and "missions done" not in s.title
+            assert f'value="{s.slug}"' in card and "missions done" in card
         else:
             assert "Coming soon" in card and "<button" not in card
     intake = html.split('id="pd-track-pfas-intake"', 1)[1].split("</li>", 1)[0]

@@ -17,9 +17,10 @@ act:
       kind: main
       minutes: 5
       briefing: >
-        Train one model on all three hospitals' data while every record stays
-        where it is: only model updates travel. In this demo the three hospitals
-        run on one server; in a real consortium each would run its own client.
+        Train one model on all three hospitals' data while every record stays where it is: only
+        model updates and a few shared summary numbers (means, spreads, counts) travel; no patient
+        record does. In this demo the three hospitals run on one server; in a real consortium each
+        would run its own client.
       hints:
         - The training contract shows what each hospital has to supply.
         - Compare the federated line with "each hospital alone".
@@ -55,6 +56,7 @@ act:
         - {page: /demo/board, target: "guide:standardise", say: "Standardise it like the others (the training page links here as well)."}
         - {page: /fl/train, target: "guide:fl-sites", action: look, say: "Tick all four hospitals this time."}
         - {page: /fl/train, target: "guide:fl-check-contract", say: "It is checked against the same contract first."}
+        - {page: /fl/train, target: "guide:fl-enrol", say: "Set the budget again: the new hospital has none yet, and a run is refused without it."}
         - {page: /fl/train, target: "guide:fl-start", say: "Train again; the new run is shown next to the previous one (the new hospital's held-out rows join the scoring)."}
         - {page: /fl/train, target: "guide:fl-results", action: look, say: "The earlier run is the second line in the first chart."}
     - slug: split-by-lab

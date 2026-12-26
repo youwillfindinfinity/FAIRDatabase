@@ -1,10 +1,12 @@
 track: gdpr
 title: 'GDPR: could anyone be recognised?'
 setup: >
-  The three fictional hospitals' files have already been loaded and standardised, with names removed
-  and patient numbers hashed. Birth dates, postcodes and delivery dates are still there, and together
-  they could point to one mother, so you find out who stands out. The data is synthetic, with no real
-  people in it.
+  The three fictional hospitals' files have already been loaded and standardised; patient
+  numbers were replaced by a keyed hash when the data was loaded. Names, birth dates,
+  postcodes and delivery dates are still in the loaded data (only you can see it), and
+  together they could single out one mother. In this track you make a protected copy that
+  leaves the names out and makes the other details less precise or removes them; the data is
+  synthetic, with no real people in it.
 starts_from: standardised
 
 act:
@@ -17,9 +19,10 @@ act:
       kind: main
       minutes: 2
       briefing: >
-        Names were removed and patient numbers hashed when the data was loaded, but a birth
-        date, a postcode and a delivery date together can still single out one
-        mother. Measure how many people stand out.
+        Patient numbers were replaced by a keyed hash when the data was loaded, but names and other
+        identifying columns are still in the loaded data (only you can see it). The protected copy
+        leaves names out, yet a birth date, a postcode and a delivery date together can still single
+        out one mother. Measure how many people stand out.
       hints:
         - 'The filled dots in the diagram are people nobody else shares a profile with; the rings are people in a group of five or more.'
         - 'k is the size of the smallest group of people who share the same combination.'

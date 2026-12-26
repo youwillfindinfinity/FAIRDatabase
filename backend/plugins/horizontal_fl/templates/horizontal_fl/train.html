@@ -41,6 +41,7 @@
     {% else %}<tr><td colspan="3">You have no datasets yet.</td></tr>{% endfor %}
     </tbody></table>
     <p class="mb-0" id="ft-tip" role="alert" hidden></p>
+    <p class="mb-0 ft-alert" id="ft-warning" role="alert" hidden></p>
   </div>
 
   <div class="ft-panel">
@@ -259,7 +260,7 @@
       bits.push(cost >= 0.005 ? "Training with noise at the hospitals cost " + num(cost) + " in R\u00B2 compared with pooling all records (the pooled model is a simulation reference only; nobody could pool the rows in a real consortium)."
                               : "Training with noise at the hospitals cost little here compared with the pooled reference (under 0.005 in R\u00B2; the pooled model is a simulation reference only).");
     }
-    if (prev && prev.results && prev.results.final && prev.results.final.federated && fed) {
+    if (prev && state.sites !== prev.sites && prev.results && prev.results.final && prev.results.final.federated && fed) {
       var before = prev.results.final.federated.r2, gain = fed.r2 - before;
       bits.push("With " + state.sites + " hospitals instead of " + prev.sites + " the federated R\u00B2 went from " + num(before) + " to " + num(fed.r2) + (state.sites > prev.sites && gain < 0.005 ? ": the extra hospital does not improve the model." : "."));
     }
@@ -299,9 +300,10 @@
   var resume = $("ft-root").getAttribute("data-resume");
   if (resume) { state.task = resume; state.timer = setInterval(poll, 1000); poll(); }   // the newest run: follow it, or show how it ended
   $("ft-check").addEventListener("click", function () {
-    $("ft-tip").hidden = true; say("ft-status", "Checking…");
+    $("ft-tip").hidden = true; $("ft-warning").hidden = true; say("ft-status", "Checking…");
     post("/fl/train/contract", payload()).then(function (j) {
       if (j.__status !== 200) { say("ft-status", ""); if (j.tip) tip(j); else { $("ft-tip").hidden = false; say("ft-tip", j.error); } return; }
+      if (j.warning) { $("ft-warning").hidden = false; say("ft-warning", j.warning); }
       drawContract(j.contract); if (!$("ft-start").disabled) say("ft-status", "The contract is ready.");
     }).catch(function () { say("ft-status", "The contract could not be checked."); });
   });

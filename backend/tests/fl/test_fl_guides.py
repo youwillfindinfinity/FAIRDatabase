@@ -222,3 +222,18 @@ def test_the_contract_check_route_emits_an_event_the_catalogue_accepts(walk, mon
         trace.remove_listener(got.append)
     (ev,) = [e for e in got if e.event == "fl.contract_checked"]
     assert check_technical(ev.event, ev.technical) == []
+
+
+def test_following_the_add_site_guide_leaves_a_run_the_budget_check_accepts(walk, monkeypatch):
+    """The fourth hospital has no budget until the guide's enrol step; afterwards nothing stops the run."""
+    from src.fl import budget as fb
+    budgets = {std: {"total": 20.0, "spent": 10.0} for std in (16, 17, 18)}          # one default run already spent
+    monkeypatch.setattr(fb.gdpr_store, "lineage_budgets", lambda cur, ds, owner: [
+        dict(dataset_id=ds, **budgets[ds], remaining=budgets[ds]["total"] - budgets[ds]["spent"])] if ds in budgets else [])
+    monkeypatch.setattr(tr.kfl, "locate", lambda cur, ds, owner: {"std_id": ds + 10})
+    monkeypatch.setattr(tr.dp_budget, "enroll_dataset", lambda conn, ds, total: budgets.setdefault(ds, {"spent": 0.0}).update(total=total))
+    steps = [s.target for s in TRACK.mission("add-site").guide]
+    assert steps.index("guide:fl-check-contract") < steps.index("guide:fl-enrol") < steps.index("guide:fl-start")
+    assert tr.kfl.problems(None, [16, 17, 18, 19], USER, 10.0)                      # before: the new site is refused
+    assert walk.post("/fl/train/enrol", json={"dataset_ids": [6, 7, 8, 9], "total_budget": 20}).status_code == 200
+    assert tr.kfl.problems(None, [16, 17, 18, 19], USER, 10.0) == []

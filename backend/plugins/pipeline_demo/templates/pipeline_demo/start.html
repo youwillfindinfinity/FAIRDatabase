@@ -50,7 +50,12 @@
         <button type="submit" name="data" value="keep" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Continue with my data</button>
         <button type="submit" name="data" value="fresh" class="btn btn-secondary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start with fresh data</button>
       {% else %}
-        <button type="submit" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start</button>
+        {% if card.note %}
+          <p>{{ card.note }}</p>
+          <button type="submit" name="data" value="fresh" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start with fresh data</button>
+        {% else %}
+          <button type="submit" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start</button>
+        {% endif %}
       {% endif %}
     </form>
   {% endmacro %}
@@ -60,7 +65,11 @@
       <h2 id="pd-world-{{ world.run.story.slug }}" style="font-size:1.25rem">{{ world.run.story.title }}</h2>
       <p>{{ world.run.story.premise }}</p>
       {% if world.tracks %}
-        <p>Pick one module. Each starts on its own, with the data already prepared for it.</p>
+        {% set open = world.tracks|selectattr("story.available")|list %}
+        <p>Pick one module. Each can be done on its own.
+          Start with prepared data: {% for c in open if c.story.starts_from != "none" %}{{ c.story.title }}{% if not loop.last %}; {% endif %}{% endfor %}.
+          Start with nothing loaded: {% for c in open if c.story.starts_from == "none" %}{{ c.story.title }}{% if not loop.last %}; {% endif %}{% endfor %}.
+          {% for c in world.tracks if not c.story.available %}{% if loop.first %}Not available yet: {% endif %}{{ c.story.title }}{% if not loop.last %}; {% else %}.{% endif %}{% endfor %}</p>
       {% endif %}
       <ul class="pd-cards">
         {% for card in world.tracks %}

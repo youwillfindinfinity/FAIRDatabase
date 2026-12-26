@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 
 from flask import g, jsonify, render_template, request, session, url_for
@@ -48,7 +49,12 @@ def too_small_error(labels) -> str:
 ALREADY_RUN = "This task already has a training run. Create a new task to train again."
 BAD_PREVIOUS = "The earlier run you named was not found."
 MAX_ROUNDS = dpsgd.MAX_STEPS // dpsgd.DEFAULTS["local_steps"]          # rounds x local steps is capped: see dpsgd.MAX_STEPS
-DEFAULTS = {"rounds": dpsgd.DEFAULTS["rounds"], "epsilon": 10.0}
+DEFAULTS = {"rounds": dpsgd.DEFAULTS["rounds"], "epsilon": kfl.DEFAULT_RUN_EPSILON}
+FRESH_ADVICE = ("You can choose a smaller epsilon, or start over: in the pipeline demo, start the federated learning "
+                "track, choose \"Start with fresh data\" and train on those new datasets.")
+SAME_HOSPITAL = ("Two of the chosen datasets look like copies of the same hospital. Choose each hospital once: the same "
+                 "patients would be counted and charged twice.")
+_COPY_SUFFIX = re.compile(r"_[0-9a-f]{8}$")
 FINISHED = ("completed", "stopped", "failed")
 
 
@@ -143,7 +149,7 @@ def _used_sites(contract, sites):
 
 def _previous(owner, payload, target, charge_ids):
     """The earlier run a new one is drawn next to: the one named (it must be the owner's), else the owner's newest completed run with
-    the same target on a different set of sites."""
+    the same target on a different number of sites."""
     named = payload.get("previous_task_id")
     if named is not None:
         try:
@@ -156,9 +162,18 @@ def _previous(owner, payload, target, charge_ids):
     if payload.get("compare", True) is False:
         return None
     last = fl_db.latest_completed_run(g.db, owner, target)
-    if last and set(int(i) for i in last["dataset_ids"]) != set(charge_ids):
+    if last and len(set(int(i) for i in last["dataset_ids"])) != len(set(charge_ids)):
         return str(last["task_id"])
     return None
+
+
+def _used_up(cur, ids, owner, needed):
+    """Has any site's chain an enrolled budget with less than ``needed`` left? Only decides which advice to add: never raises."""
+    try:
+        return any(x is not None and x + 1e-9 < needed for x in (kfl.remaining(cur, [i], owner) for i in ids))
+    except Exception as exc:  # noqa: BLE001 — the class only
+        _log.warning("could not read the remaining budgets: %s", type(exc).__name__)
+        return False
 
 
 def launch(cur, owner, payload, settings, task=None):
@@ -196,7 +211,10 @@ def launch(cur, owner, payload, settings, task=None):
         # contract's shared statistics and the held-out scores are outside it): the check is simply that every chain has that much left. No calibration here: it runs in the background job (about half a second per hospital size).
         problems = kfl.problems(cur, charge_ids, owner, settings.epsilon)
         if problems:
-            return _fail(problems[0], problems=problems, budget=True)
+            message = problems[0]
+            if _has("pipeline_demo_routes") and _used_up(cur, charge_ids, owner, settings.epsilon):
+                message = f"{message} {FRESH_ADVICE}"
+            return _fail(message, problems=problems, budget=True)
         previous = _previous(owner, payload, contract["target"]["concept"], charge_ids)
         data = []
         for _, s in used:
@@ -242,6 +260,13 @@ def launch(cur, owner, payload, settings, task=None):
         return _problem_reply(exc) or _generic(exc, "starting a run")
 
 
+def _copies_warning(cur, payload):
+    """A warning (never a refusal) when two chosen datasets carry the same name apart from the suffix of a copy."""
+    ids = set(_ids(payload))
+    names = [_COPY_SUFFIX.sub("", d["name"]) for d in kfl.lineages(cur, g.user) if d["id"] in ids]
+    return SAME_HOSPITAL if len(names) != len(set(names)) else None
+
+
 def _datasets(cur):
     """One entry per dataset lineage of the user (the newest protected copy, else the standardised one, else the original)."""
     out = []
@@ -284,6 +309,7 @@ def register(routes):
         try:
             with g.db.cursor() as cur:
                 contract, sites = _prepared(cur, payload)
+                warning = _copies_warning(cur, payload)
         except Exception as exc:  # noqa: BLE001
             return _problem_reply(exc) or _generic(exc, "checking the contract")
         counts = _counts(contract)
@@ -292,7 +318,7 @@ def register(routes):
                          f"sites can take part, with {counts['inputs']} inputs"
                          + (f"; {counts['sites_too_small']} site{'s' if counts['sites_too_small'] != 1 else ''} too small to train on." if counts["sites_too_small"] else "."),
                    technical=dict(counts, contract=kfl.drawer_json(contract)), data_fields=("contract",), pillar="fl")
-        return jsonify({"contract": contract, "sites": [{"dataset_id": s["dataset_id"], "kind": s["kind"]} for s in sites]})
+        return jsonify({"warning": warning, "contract": contract, "sites": [{"dataset_id": s["dataset_id"], "kind": s["kind"]} for s in sites]})
 
     @routes.post("/train/enrol")
     @login_required(*ROLES)

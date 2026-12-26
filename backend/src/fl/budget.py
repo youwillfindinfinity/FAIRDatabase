@@ -17,6 +17,8 @@ NO_BUDGET = ("No privacy budget is set for this data. Federated learning spends 
              "to be enrolled with a total first.")
 
 
+DEFAULT_RUN_EPSILON = 10.0          # what one training run spends unless the user chooses less
+
 def _each(amount, n):
     return list(amount) if isinstance(amount, (list, tuple)) else [float(amount)] * n
 

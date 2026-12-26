@@ -457,3 +457,41 @@ def test_a_task_made_by_the_request_is_deleted_when_anything_fails_before_the_jo
     monkeypatch.setattr(tr.fl_db, "create_run", lambda conn, tid, owner, ids, contract, previous=None: None)
     monkeypatch.setattr(tr.jobs, "start", lambda *a: (_ for _ in ()).throw(RuntimeError("no thread")))
     assert post(c, "/fl/train/start", dataset_ids=[1, 2, 3], target_concept=TARGET).status_code == 500 and st["deleted"] == ["t1"]
+
+
+# ---- copies of one hospital, comparisons, and a used-up budget ------------------------------------
+
+def test_two_copies_of_one_hospital_are_warned_about_not_refused(api, monkeypatch):
+    c, st = api
+    monkeypatch.setattr(tr.kfl, "lineages", lambda cur, owner: [
+        {"id": 1, "name": "pfas_st_elara_hospital_0a1b2c3d", "reads": "standardised", "ready": True},
+        {"id": 2, "name": "pfas_st_elara_hospital_99ff00aa", "reads": "standardised", "ready": True},
+        {"id": 3, "name": "pfas_harbourview_clinic_12345678", "reads": "standardised", "ready": True}])
+    body = post(c, "/fl/train/contract", dataset_ids=[1, 2, 3], target_concept=TARGET).get_json()
+    assert "same hospital" in body["warning"] and "once" in body["warning"] and "charged twice" in body["warning"]
+    assert post(c, "/fl/train/contract", dataset_ids=[1, 3], target_concept=TARGET).get_json()["warning"] is None
+    page = c.get("/fl/train").get_data(as_text=True)
+    assert 'id="ft-warning"' in page and "j.warning" in page
+
+
+def test_a_run_is_compared_only_with_a_run_on_another_number_of_sites(api):
+    c, st = api
+    last = {"task_id": "11111111-1111-1111-1111-111111111111", "dataset_ids": [500, 501, 502]}
+    st["last"] = last
+    with c.application.test_request_context():
+        from flask import g
+        g.db = c.db
+        assert tr._previous(USER, {}, TARGET, [100, 101, 102]) is None            # fresh copies: still three hospitals
+        assert tr._previous(USER, {}, TARGET, [100, 101, 102, 103]) == last["task_id"]
+    assert "state.sites !== prev.sites" in c.get("/fl/train").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("left, advice", [(2.0, True), (None, False), (20.0, False)])
+def test_a_used_up_budget_says_how_to_get_going_again(api, monkeypatch, left, advice):
+    c, st = api
+    st["problems"] = ["Site 1: the privacy budget has 2 left and the run needs 10."]
+    monkeypatch.setattr(tr.kfl, "remaining", lambda cur, ids, owner: left)
+    error = post(c, "/fl/train/start", dataset_ids=[1, 2, 3], target_concept=TARGET).get_json()["error"]
+    assert error.startswith(st["problems"][0])
+    assert (tr.FRESH_ADVICE in error) is advice
+    assert "federated learning track" in tr.FRESH_ADVICE and "Start with fresh data" in tr.FRESH_ADVICE
