@@ -205,4 +205,4 @@ def test_each_mission_completes_on_the_payload_its_page_emits(walk):
 
 def test_the_fair_80_hints_say_that_the_identifier_is_needed(walk):
     hints = " ".join(load_stories()["pfas"].mission("fair-80").hints)
-    assert "identifier" in hints and "below 80" in hints and "standard terms you mapped in Act 2" in hints
+    assert "identifier" in hints and "below 80" in hints and "standard terms mapped when the data was standardised" in hints

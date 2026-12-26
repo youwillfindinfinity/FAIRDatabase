@@ -19,6 +19,8 @@ def test_shipped_stories_load():
 
 def test_main_minutes_of_every_story_fit_a_session():
     for story in load_stories().values():
+        if story.track is not None:          # a track is one module: a few minutes
+            continue
         main_minutes = sum(m.minutes for m in story.missions() if m.kind == "main")
         assert 15 <= main_minutes <= 30, f"{story.slug}: {main_minutes}"
 

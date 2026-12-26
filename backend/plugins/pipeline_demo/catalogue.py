@@ -13,6 +13,9 @@ counts, never column names. ``task_id`` is a string because both
 ``_fd.fl_tasks.id`` and ``_fd.vfl_tasks.id`` are UUIDs; ``dataset_id`` is an
 integer (``_fd.metadata_tables.id``).
 
+Any event may also carry ``prepared: true`` (the platform did the work for the user when a track started; such an event
+completes no mission).
+
 An event may also carry ``values``: for a string field, the only strings it may
 hold. For ``fl.training_finished`` the status means: ``completed`` (all rounds
 ran), ``stopped`` (the privacy budget ran out or the user cancelled) or
@@ -129,6 +132,8 @@ def check_technical(event: str, technical: dict) -> list[str]:
         if name not in technical:
             problems.append(f"{event}: missing field {name!r}")
     for name, value in technical.items():
+        if name == "prepared" and type(value) is bool:
+            continue
         if name not in fields:
             problems.append(f"{event}: unexpected field {name!r}")
             continue

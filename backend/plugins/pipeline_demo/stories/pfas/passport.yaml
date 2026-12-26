@@ -1,0 +1,36 @@
+track: passport
+title: 'Data passport: hand it on'
+setup: >
+  This track will gather what was done to the consortium's data into one document you can hand on. It
+  is not available yet.
+starts_from: none
+available: false
+
+act:
+  slug: finale
+  title: Hand it on
+  pillar: finale
+  missions:
+    - slug: passport
+      title: Get your dataset passport
+      kind: main
+      minutes: 2
+      briefing: >
+        Everything you did is in one place: the FAIR score, the standardisation,
+        the protection and the model. Download it to show your consortium, or
+        your ethics board, what was done to the data.
+      hints:
+        - 'The page prints to PDF; the ZIP has the machine-readable parts.'
+        - 'The processing record lists every operation, in order.'
+      complete_when: {event: passport.downloaded}
+    - slug: feedback
+      title: Help us improve the tool
+      kind: side
+      minutes: 5
+      briefing: >
+        Five minutes of your opinion shapes what we build next. Your answers
+        are anonymous.
+      hints:
+        - 'You can also open the questionnaire any time with "Give feedback".'
+        - 'There are no wrong answers; a frank "this was confusing" helps most.'
+      complete_when: {event: feedback.submitted}

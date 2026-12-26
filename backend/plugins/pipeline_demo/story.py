@@ -4,6 +4,12 @@ A story is a YAML file in ``stories/``. Each mission names the trace event that
 completes it and optional conditions on that event's technical values, e.g.
 ``complete_when: {event: fair.score_computed, where: {score: {gte: 80}}}``.
 
+A world file may split into tracks (design section 4.4): instead of ``acts`` it lists
+``tracks: [name, ...]``, and each track is ``<world>/<name>.yaml`` with ``track``, ``title``,
+``setup``, ``starts_from``, ``available``, an optional ``minutes`` and its one ``act``. The world
+file then loads as the run-through (all acts in track order) and every track as a story of its
+own, ``<world>-<track>``.
+
 Every malformed file raises :class:`StoryError` naming the file, act and mission.
 
 Matching rules: a condition on a field the event does not carry never matches,
@@ -40,6 +46,8 @@ __all__ = [
 
 STORIES_DIR = Path(__file__).resolve().parent / "stories"
 KINDS = ("main", "side")
+STARTS_FROM = ("none", "loaded", "standardised")
+_TRACK_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _ORDERING = ("gt", "gte", "lt", "lte")
 _OPS = {
     "eq": lambda a, b: a == b,
@@ -143,6 +151,20 @@ class Story:
     premise: str
     dataset: str
     acts: tuple
+    world: str = ""                 # the world's slug (the story's own slug when it has no tracks)
+    world_title: str = ""
+    track: str | None = None        # None for a run-through
+    setup: str = ""
+    starts_from: str = "none"       # what the server prepares when the story starts: see STARTS_FROM
+    available: bool = True
+    minutes: float | None = None    # overrides the sum of the main missions' minutes
+    tracks: tuple = ()              # of a run-through: the track stories' slugs, in order
+
+    def main_minutes(self, mode) -> float:
+        if self.minutes is not None:
+            return self.minutes
+        return round(sum(m.minutes for m in self.missions()
+                         if m.kind == "main" and (mode == "local" or not m.local_only)), 1)
 
     def missions(self):
         return [m for act in self.acts for m in act.missions]
@@ -303,52 +325,110 @@ def _need_present(d, key, where):
     return d[key]
 
 
-def load_story(path) -> Story:
-    path = Path(path)
+def _read(path: Path, where: str) -> dict:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise StoryError(f"{path.name}: not valid YAML: {exc}") from exc
+        raise StoryError(f"{where}: not valid YAML: {exc}") from exc
     except (OSError, UnicodeDecodeError) as exc:
-        raise StoryError(f"{path.name}: cannot read the file: {exc}") from exc
-    where = path.name
-    _mapping(raw, "top level", where)
-    acts, seen, act_slugs = [], set(), set()
-    for i, a in enumerate(_items(raw, "acts", where), 1):
-        if not isinstance(a, dict):
-            raise StoryError(f"{where}: act #{i} must be a mapping")
-        aw = f"{where}: act {a.get('slug', '?')!r}"
-        slug = _string(a, "slug", aw)
-        if slug in act_slugs:
-            raise StoryError(f"{aw}: duplicate act slug {slug!r}")
-        act_slugs.add(slug)
-        pillar = _string(a, "pillar", aw)
-        if pillar not in PILLARS:
-            raise StoryError(f"{aw}: unknown pillar {pillar!r}")
-        missions = []
-        for j, m in enumerate(_items(a, "missions", aw), 1):
-            if not isinstance(m, dict):
-                raise StoryError(f"{aw}: mission #{j} must be a mapping")
-            mission = _mission(m, aw, pillar)
-            if mission.slug in seen:
-                raise StoryError(f"{where}: duplicate mission slug {mission.slug!r}")
-            seen.add(mission.slug)
-            missions.append(mission)
-        if not any(m.kind == "main" for m in missions):
-            raise StoryError(f"{aw}: has no main mission")
-        if not any(m.kind == "main" and not m.local_only for m in missions):
-            raise StoryError(
-                f"{aw}: has no main mission available on the hosted demo "
-                "(all its main missions are local_only)"
-            )
-        acts.append(Act(slug, _string(a, "title", aw), pillar, tuple(missions)))
+        raise StoryError(f"{where}: cannot read the file: {exc}") from exc
+    return _mapping(raw, "top level", where)
+
+
+def _act(a, where, seen, act_slugs) -> Act:
+    """One act; ``seen`` and ``act_slugs`` collect the slugs used so far, across a world's files."""
+    aw = f"{where}: act {a.get('slug', '?')!r}"
+    slug = _string(a, "slug", aw)
+    if slug in act_slugs:
+        raise StoryError(f"{aw}: duplicate act slug {slug!r}")
+    act_slugs.add(slug)
+    pillar = _string(a, "pillar", aw)
+    if pillar not in PILLARS:
+        raise StoryError(f"{aw}: unknown pillar {pillar!r}")
+    missions = []
+    for j, m in enumerate(_items(a, "missions", aw), 1):
+        if not isinstance(m, dict):
+            raise StoryError(f"{aw}: mission #{j} must be a mapping")
+        mission = _mission(m, aw, pillar)
+        if mission.slug in seen:
+            raise StoryError(f"{where}: duplicate mission slug {mission.slug!r}")
+        seen.add(mission.slug)
+        missions.append(mission)
+    if not any(m.kind == "main" for m in missions):
+        raise StoryError(f"{aw}: has no main mission")
+    if not any(m.kind == "main" and not m.local_only for m in missions):
+        raise StoryError(
+            f"{aw}: has no main mission available on the hosted demo "
+            "(all its main missions are local_only)"
+        )
+    return Act(slug, _string(a, "title", aw), pillar, tuple(missions))
+
+
+def _track(path: Path, name: str, world: dict, seen, act_slugs) -> Story:
+    where = f"{path.parent.name}/{path.name}"
+    raw = _read(path, where)
+    if _string(raw, "track", where) != name:
+        raise StoryError(f"{where}: 'track' must be {name!r}, not {raw['track']!r}")
+    starts_from = _string(raw, "starts_from", where)
+    if starts_from not in STARTS_FROM:
+        raise StoryError(f"{where}: 'starts_from' must be one of {STARTS_FROM}, not {starts_from!r}")
+    available = raw.get("available", True)
+    if not isinstance(available, bool):
+        raise StoryError(f"{where}: 'available' must be true or false, not {available!r}")
+    act = _act(_mapping(_need_present(raw, "act", where), "'act'", where), where, seen, act_slugs)
     return Story(
-        slug=_string(raw, "slug", where),
+        slug=f"{world['slug']}-{name}",
         title=_string(raw, "title", where),
-        premise=_string(raw, "premise", where).strip(),
-        dataset=_string(raw, "dataset", where),
-        acts=tuple(acts),
+        premise=world["premise"],
+        dataset=world["dataset"],
+        acts=(act,),
+        world=world["slug"],
+        world_title=world["title"],
+        track=name,
+        setup=_string(raw, "setup", where).strip(),
+        starts_from=starts_from,
+        available=available,
+        minutes=_minutes(raw, where) if "minutes" in raw else None,
     )
+
+
+def _load_world(path: Path):
+    """``(story, track stories)`` of one top-level file; a file with ``acts`` has no tracks."""
+    where = path.name
+    raw = _read(path, where)
+    world = {k: _string(raw, k, where) for k in ("slug", "title", "premise", "dataset")}
+    world["premise"] = world["premise"].strip()
+    seen, act_slugs = set(), set()
+    if "tracks" not in raw:
+        acts = []
+        for i, a in enumerate(_items(raw, "acts", where), 1):
+            if not isinstance(a, dict):
+                raise StoryError(f"{where}: act #{i} must be a mapping")
+            acts.append(_act(a, where, seen, act_slugs))
+        return Story(**world, acts=tuple(acts), world=world["slug"], world_title=world["title"]), ()
+    if "acts" in raw:
+        raise StoryError(f"{where}: give 'tracks' or 'acts', not both")
+    names = _items(raw, "tracks", where)
+    folder = path.with_suffix("")
+    for name in names:
+        if not isinstance(name, str) or not _TRACK_RE.fullmatch(name):
+            raise StoryError(f"{where}: bad track name {name!r}")
+        if names.count(name) > 1:
+            raise StoryError(f"{where}: track {name!r} is listed twice")
+        if not (folder / f"{name}.yaml").is_file():
+            raise StoryError(f"{where}: unknown track {name!r} (no file {folder.name}/{name}.yaml)")
+    for extra in sorted(folder.glob("*.yaml")):
+        if extra.stem not in names:
+            raise StoryError(f"{folder.name}/{extra.name}: unknown track, {where} does not list it")
+    tracks = tuple(_track(folder / f"{name}.yaml", name, world, seen, act_slugs) for name in names)
+    run = Story(**world, acts=tuple(a for t in tracks for a in t.acts), world=world["slug"],
+                world_title=world["title"], tracks=tuple(t.slug for t in tracks))
+    return run, tracks
+
+
+def load_story(path) -> Story:
+    """The story of one top-level file (the run-through, when the file lists tracks)."""
+    return _load_world(Path(path))[0]
 
 
 @lru_cache(maxsize=8)
@@ -358,18 +438,19 @@ def _load_dir(directory: str):
         raise StoryError(f"{directory}: not a directory")
     stories, origin = {}, {}
     for p in sorted(root.glob("*.yaml")):
-        story = load_story(p)
-        if story.slug in stories:
-            raise StoryError(
-                f"duplicate story slug {story.slug!r} in {origin[story.slug]} and {p.name}"
-            )
-        stories[story.slug] = story
-        origin[story.slug] = p.name
+        run, tracks = _load_world(p)
+        for story in (run, *tracks):
+            if story.slug in stories:
+                raise StoryError(
+                    f"duplicate story slug {story.slug!r} in {origin[story.slug]} and {p.name}"
+                )
+            stories[story.slug] = story
+            origin[story.slug] = p.name
     return types.MappingProxyType(stories)
 
 
 def load_stories(directory=None):
-    """Read-only mapping of slug to story for the ``*.yaml`` files in ``directory``.
+    """Read-only mapping of slug to story for the ``*.yaml`` files in ``directory`` and their tracks.
 
     Defaults to the plugin's ``stories/``. Other extensions are ignored. The result
     is cached; call :func:`reload_stories` after editing a file.

@@ -7,9 +7,9 @@ import re
 from dataclasses import dataclass
 
 from . import concepts
-from .units import split_unit_suffix
+from .units import CONVERTIBLE, split_unit_suffix
 
-__all__ = ["Suggestion", "header_key", "suggest_column", "suggest_columns"]
+__all__ = ["Suggestion", "header_key", "suggest_column", "suggest_columns", "unit_for"]
 
 SIMILAR = 0.85
 MIN_SIMILAR_LENGTH = 5
@@ -55,3 +55,14 @@ def suggest_columns(names) -> dict:
             used.add(s.concept)
             out[name] = s
     return out
+
+
+def unit_for(column, key, previous=None):
+    """The unit the pages give a mapped column: the one saved for the same term, else the one its name ends in. None
+    for a term without a convertible unit."""
+    c = concepts.get(key)
+    if c is None or c.unit not in CONVERTIBLE:
+        return None
+    if previous is not None and previous.concept == key and previous.unit:
+        return previous.unit
+    return split_unit_suffix(header_key(column))[1]

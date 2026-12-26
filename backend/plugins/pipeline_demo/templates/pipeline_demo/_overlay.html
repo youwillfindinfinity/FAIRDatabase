@@ -18,6 +18,7 @@
   #pd-drawer button:focus-visible { outline:2px solid #ffd33d; outline-offset:2px; }
   #pd-drawer .pd-ev { border-bottom:1px solid #30363d; padding:8px 0; }
   #pd-drawer .pd-ev p { margin:0 0 4px; color:#fff; }
+  #pd-drawer .pd-prepared { display:inline-block; background:#fff; color:#111; border-radius:4px; padding:0 6px; margin-bottom:4px; }
   #pd-drawer details summary { cursor:pointer; color:#9be9a8; }
   #pd-drawer pre { white-space:pre-wrap; overflow-wrap:anywhere; color:#9be9a8; background:#161b22;
                 padding:6px; border-radius:4px; }
@@ -207,6 +208,10 @@
   function addEvent(ev) {
     var item = document.createElement("div"); item.className = "pd-ev";
     var p = document.createElement("p"); p.textContent = ev.plain; item.appendChild(p);
+    if (ev.technical && ev.technical.prepared === true) {
+      var tag = document.createElement("span"); tag.className = "pd-prepared"; tag.textContent = "prepared for you";
+      item.appendChild(tag);
+    }
     var d = document.createElement("details");
     var s = document.createElement("summary"); s.textContent = ev.event; d.appendChild(s);
     var pre = document.createElement("pre"); pre.textContent = JSON.stringify(ev.technical, null, 2);

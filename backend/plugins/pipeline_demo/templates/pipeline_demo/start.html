@@ -4,8 +4,8 @@
 {% include "pipeline_demo/_pillars.html" %}
 <div class="pd" style="max-width:960px">
   <h1 style="font-size:1.6rem">Pipeline demo: GDPR · FAIR · Standardisation · Federated learning</h1>
-  <p>Take a dataset from messy spreadsheets to a shared model in 15–30 minutes, and see
-     what happens behind every step. All ready-made datasets are synthetic.</p>
+  <p>Take a dataset from messy spreadsheets to a shared model, one module at a time or in one
+     15–30 minute run, and see what happens behind every step. All ready-made datasets are synthetic.</p>
   <p>
     {% for key, label in pillar_labels.items() if key != "finale" %}
       <span class="pd-chip pd-p-{{ key }}">{{ label }}</span>
@@ -34,21 +34,58 @@
     </form>
   {% endif %}
 
-  <div class="row g-3">
-    {% for story in stories %}
-      <div class="col-md-6">
-        <div class="card h-100"><div class="card-body">
-          <h2 style="font-size:1.15rem">{{ story.title }}</h2>
-          <p>{{ story.premise }}</p>
-          {% if logged_in %}
-            <form method="post" action="{{ url_for('pipeline_demo_routes.start_session') }}">{{ csrf_input() }}
-              <input type="hidden" name="story" value="{{ story.slug }}">
-              <button type="submit" class="btn btn-primary-custom">Start this story</button>
-            </form>
-          {% endif %}
-        </div></div>
-      </div>
-    {% endfor %}
-  </div>
+  <style>
+    .pd-cards { list-style:none; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px; }
+    .pd-card { background:#fff; color:#111; border:1px solid #6b7280; border-radius:8px; padding:12px; display:flex;
+               flex-direction:column; gap:6px; }
+    .pd-card h3 { font-size:1.05rem; margin:0; color:#111; }
+    .pd-card p { margin:0; color:#111; }
+    .pd-card form { margin-top:auto; display:flex; flex-wrap:wrap; gap:6px; }
+    .pd-soon { display:inline-block; margin-top:auto; border:1px solid #6b7280; border-radius:6px; padding:3px 10px; align-self:flex-start; }
+  </style>
+  {% macro start_form(card) %}
+    <form method="post" action="{{ url_for('pipeline_demo_routes.start_session') }}">{{ csrf_input() }}
+      <input type="hidden" name="story" value="{{ card.story.slug }}">
+      {% if card.can_continue %}
+        <button type="submit" name="data" value="keep" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Continue with my data</button>
+        <button type="submit" name="data" value="fresh" class="btn btn-secondary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start with fresh data</button>
+      {% else %}
+        <button type="submit" class="btn btn-primary-custom" aria-describedby="pd-title-{{ card.story.slug }}">Start</button>
+      {% endif %}
+    </form>
+  {% endmacro %}
+
+  {% for world in worlds %}
+    <section aria-labelledby="pd-world-{{ world.run.story.slug }}" class="mb-4">
+      <h2 id="pd-world-{{ world.run.story.slug }}" style="font-size:1.25rem">{{ world.run.story.title }}</h2>
+      <p>{{ world.run.story.premise }}</p>
+      {% if world.tracks %}
+        <p>Pick one module. Each starts on its own, with the data already prepared for it.</p>
+      {% endif %}
+      <ul class="pd-cards">
+        {% for card in world.tracks %}
+          <li class="pd-card" id="pd-track-{{ card.story.slug }}">
+            <h3 id="pd-title-{{ card.story.slug }}">{{ card.story.title }}</h3>
+            {% if card.story.available %}
+              <p>About {{ card.minutes|round|int }} min
+                {% if logged_in %}· {{ card.done }} of {{ card.total }} missions done{% endif %}</p>
+              <p>{{ card.story.setup }}</p>
+              {% if logged_in %}{{ start_form(card) }}{% endif %}
+            {% else %}
+              <p>{{ card.story.setup }}</p>
+              <span class="pd-soon">Coming soon</span>
+            {% endif %}
+          </li>
+        {% endfor %}
+        <li class="pd-card" id="pd-track-{{ world.run.story.slug }}">
+          <h3 id="pd-title-{{ world.run.story.slug }}">{% if world.tracks %}Full run-through{% else %}{{ world.run.story.title }}{% endif %}</h3>
+          <p>About {{ world.run.minutes|round|int }} min
+            {% if logged_in %}· {{ world.run.done }} of {{ world.run.total }} missions done{% endif %}</p>
+          {% if world.tracks %}<p>All the modules in order, starting with nothing loaded.</p>{% endif %}
+          {% if logged_in %}{{ start_form(world.run) }}{% endif %}
+        </li>
+      </ul>
+    </section>
+  {% endfor %}
 </div>
 {% endblock %}

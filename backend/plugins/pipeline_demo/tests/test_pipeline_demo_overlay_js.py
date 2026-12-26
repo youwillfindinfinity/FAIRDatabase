@@ -118,6 +118,13 @@ const ev = id => ({ id, event: "e", pillar: "intake", plain: "p" + id, technical
             inert: "inert" in e.els["pd-drawer"].attrs, focused: !!e.els["pd-drawer-close"].focused };
 
   e = makeEnv();
+  e.queues.state.push(state([], "a"));
+  e.queues.latest.push({ events: [ev(1), { ...ev(2), technical: { prepared: true } }] });
+  await e.start();
+  e.els["pd-drawer-btn"].listeners.click(); await flush();
+  out.p = e.els["pd-events"].children.map(item => item.children.map(c => c.textContent));
+
+  e = makeEnv();
   e.queues.state.push(state(["a"], "b"), { active: false });
   await e.start(); await e.step(10000);
   const before = e.calls.length;
@@ -201,6 +208,11 @@ def results(tmp_path_factory):
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_a_prepared_event_is_labelled_in_the_drawer(results):
+    newest, older = results["p"]                      # newest first
+    assert "prepared for you" in newest and "prepared for you" not in older
 
 
 def test_first_state_does_not_toast(results):

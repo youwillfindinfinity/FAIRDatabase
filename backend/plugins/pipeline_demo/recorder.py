@@ -6,6 +6,8 @@ so recording an event never commits half of a feature's own transaction.
 """
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import json
 import logging
 import math
@@ -32,11 +34,15 @@ __all__ = [
     "overlay_visible",
     "purge_owner",
     "discard_events",
+    "event_mark",
+    "preparing",
+    "latest_progress",
     "purge_guest_owner",
 ]
 
 _SESSIONS = "_fd.pipeline_demo_sessions"
 _BUFFER = "_pipeline_demo_events"
+_PREPARING = "_pipeline_demo_preparing"
 _MODES = ("hosted", "local")
 _MAX_EVENTS = 5000
 _MAX_TEXT = 2000
@@ -260,6 +266,8 @@ def on_trace(ev) -> None:
     if buf is None:
         buf = []
         setattr(g, _BUFFER, buf)
+    if g.get(_PREPARING):       # a copy: listeners must not change the event they receive
+        ev = dataclasses.replace(ev, technical={**ev.technical, "prepared": True})
     buf.append(ev)
 
 
@@ -305,10 +313,41 @@ def overlay_visible() -> bool:
     )
 
 
-def discard_events() -> None:
-    """Forget the events buffered in this request: a failed load rolled its work back."""
+def discard_events(since=0) -> None:
+    """Forget the events buffered in this request (from ``since``, an ``event_mark``): failed work was rolled back."""
     if has_request_context():
-        setattr(g, _BUFFER, [])
+        setattr(g, _BUFFER, getattr(g, _BUFFER, [])[:since])
+
+
+def event_mark() -> int:
+    """How many events this request has buffered so far."""
+    return len(getattr(g, _BUFFER, [])) if has_request_context() else 0
+
+
+@contextlib.contextmanager
+def preparing():
+    """Events buffered inside are marked ``prepared``: the platform did the work for the user."""
+    setattr(g, _PREPARING, True)
+    try:
+        yield
+    finally:
+        setattr(g, _PREPARING, False)
+
+
+def latest_progress(db, owner_id) -> dict:
+    """``{story slug: completed mission slugs}`` of the owner's newest session of each story."""
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT s.story_slug, p.mission_slug FROM "
+            "(SELECT DISTINCT ON (story_slug) story_slug, id FROM _fd.pipeline_demo_sessions "
+            " WHERE owner_id = %s ORDER BY story_slug, started_at DESC, id DESC) s "
+            "JOIN _fd.pipeline_demo_progress p ON p.session_id = s.id",
+            (owner_id,),
+        )
+        out = {}
+        for slug, mission in cur.fetchall():
+            out.setdefault(slug, set()).add(mission)
+    return out
 
 
 def purge_owner(cur, user_id, *, include_audit=False) -> None:

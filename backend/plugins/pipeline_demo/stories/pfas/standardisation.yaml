@@ -1,0 +1,71 @@
+track: standardisation
+title: 'Standardisation: speaking the same language'
+setup: >
+  The files of the three fictional hospitals have already been loaded for you. Each hospital names its
+  columns and writes its units in its own way, so your job is to make them say the same thing. The
+  data is synthetic, with no real people in it.
+starts_from: loaded
+
+act:
+  slug: standardisation
+  title: Speaking the same language
+  pillar: standardisation
+  missions:
+    - slug: map-terms
+      title: Map columns to standard terms
+      kind: main
+      minutes: 2
+      briefing: >
+        St. Elara calls it "pfoa (ng/ml)", Ridgeway calls it "PFOA_serum".
+        Map each column to one standard term, so the hospitals' data can be
+        compared at all.
+      hints:
+        - Accept the suggestions that look right; search the ontology for the rest.
+        - PFOA is a chemical (ChEBI) measured in blood serum (UBERON).
+      complete_when:
+        event: standardise.mapping_saved
+        where: {mapped_columns: {gte: 1}}
+      guide:
+        - {page: /demo/board, target: "guide:standardise", say: "Open the standardise page for one hospital's data."}
+        - {page: /standardise/, target: "guide:map-table", action: look, say: "Every column has a suggested standard term. Check each one."}
+        - {page: /standardise/, target: "guide:ols-search", action: look, say: "A column the dictionary does not know? Search the ontology here (needs internet)."}
+        - {page: /standardise/, target: "guide:save-mapping", say: "Confirm the mapping."}
+    - slug: harmonise-units
+      title: Fix ng/mL vs µg/L
+      kind: main
+      minutes: 2
+      briefing: >
+        One hospital reports PFAS in ng/mL, another in µg/L and the third in
+        nmol/L. Until they agree, every comparison between hospitals is wrong.
+        Convert everything to one unit and see what that does to the numbers.
+      hints:
+        - 'Start with Harbourview Clinic: it reports nmol/L, the only unit where the numbers really change.'
+        - '1 µg/L is the same as 1 ng/mL, so only the label changes.'
+        - 'nmol/L needs the molar mass of the compound: PFOA and PFOS differ.'
+      complete_when:
+        event: standardise.units_harmonised
+        where: {converted_values: {gte: 1}}
+      guide:
+        - {page: /demo/board, target: "guide:standardise", say: "Open the standardise page for Harbourview Clinic, which reports nmol/L."}
+        - {page: /standardise/, target: "guide:save-mapping", say: "Confirm Harbourview's column terms first."}
+        - {page: /standardise/, target: "guide:next-units", say: "Go on to the units step (it unlocks once the mapping is confirmed)."}
+        - {page: /standardise/, target: "guide:units-table", action: look, say: "Each concentration shows its unit and the target unit. Check them."}
+        - {page: /standardise/, target: "guide:save-units", say: "Convert everything to one unit."}
+    - slug: impossible-values
+      title: Catch the impossible values
+      kind: side
+      minutes: 1
+      briefing: >
+        A few concentrations are negative. That can't be right, and left in,
+        they would drag every average down. Find them and decide what to do with
+        them.
+      hints:
+        - 'You can set a value as missing, drop the row, or keep it with a note.'
+        - 'Values like these can come from a measurement below the detection limit that was recorded wrongly.'
+      complete_when:
+        event: standardise.value_issues_resolved
+        where: {resolved: {gte: 1}}
+      guide:
+        - {page: /standardise/, target: "guide:next-issues", say: "Go on to the value check."}
+        - {page: /standardise/, target: "guide:issues-table", action: look, say: "These values look impossible. Choose what happens to each kind."}
+        - {page: /standardise/, target: "guide:save-issues", say: "Create the standardised dataset."}

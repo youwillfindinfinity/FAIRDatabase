@@ -152,7 +152,7 @@ def _i1(v):
 def _i2(v):
     entries = non_identifier_entries(list(v.dictionary))
     if not entries:
-        return 0, "There is no data dictionary: the columns are not mapped to standard terms.", "Standardise the dataset (Act 2): map its columns to standard terms."
+        return 0, "There is no data dictionary: the columns are not mapped to standard terms.", "Standardise the dataset: map its columns to standard terms."
     share = len(external_concepts(list(v.dictionary))) / len(entries)
     if share >= THRESHOLDS["dictionary_full"]:
         return 1, f"{share:.0%} of the non-identifier columns map to a standard term with an external identifier.", ""

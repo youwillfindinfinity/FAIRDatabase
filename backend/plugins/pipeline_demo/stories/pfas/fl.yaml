@@ -1,0 +1,66 @@
+track: fl
+title: 'Federated learning: learning without sharing'
+setup: >
+  The three fictional hospitals' files have already been loaded and standardised for you, and a fourth
+  hospital has not joined yet. You train one model across them without putting their records into one
+  table; in this demo all the hospitals run on one server. The data is synthetic, with no real people
+  in it.
+starts_from: standardised
+
+act:
+  slug: fl
+  title: Learning without sharing
+  pillar: fl
+  missions:
+    - slug: train
+      title: Train across the three hospitals
+      kind: main
+      minutes: 5
+      briefing: >
+        Train one model on all three hospitals' data while every record stays
+        where it is: only model updates travel. In this demo the three hospitals
+        run on one server; in a real consortium each would run its own client.
+      hints:
+        - The training contract shows what each hospital has to supply.
+        - Compare the federated line with "each hospital alone".
+      complete_when:
+        event: fl.training_finished
+        where: {status: {eq: completed}, sites: {gte: 3}}
+    - slug: add-site
+      title: Add another site
+      kind: side
+      minutes: 2
+      briefing: >
+        A fourth hospital wants to join, with its own patients. Add it and see
+        whether the model gets better.
+      hints:
+        - 'It is checked against the same training contract first.'
+        - 'Extra sites usually help most when each site alone has few patients.'
+      complete_when:
+        event: fl.site_added
+        where: {sites: {gte: 4}}
+    - slug: split-by-lab
+      title: Split by lab, not by patient
+      kind: side
+      minutes: 2
+      briefing: >
+        What if one party held the clinical measurements and another the lab
+        results, for the same mothers? Try vertical federated learning.
+      hints:
+        - 'Patients are matched by keyed hashes; neither side sees the other''s IDs.'
+        - 'Only patients that both parties have can be used for training.'
+      complete_when:
+        event: fl.vertical_finished
+        where: {matched: {gte: 1}}
+    - slug: second-file
+      title: Add a second file as another site
+      kind: side
+      minutes: 2
+      local_only: true
+      briefing: >
+        Bring a second file of your own and add it as another site. See whether
+        its columns fit the training contract.
+      hints:
+        - 'Columns that were not standardised cannot be matched.'
+        - 'Standardise the second file first, the same way as the other hospitals'' files.'
+      complete_when: {event: fl.site_file_added}

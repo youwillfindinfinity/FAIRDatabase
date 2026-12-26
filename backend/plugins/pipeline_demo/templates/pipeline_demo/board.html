@@ -22,12 +22,19 @@
   {% endfor %}
 {% endwith %}
 <div class="pd">
-  <h1 style="font-size:1.4rem">{{ story.title }}</h1>
-  <p>{{ story.premise }}</p>
+  <p><a href="{{ url_for('pipeline_demo_routes.stories') }}">← All tracks</a></p>
+  {% if story.track %}
+    <p class="mb-0">{{ story.world_title }}</p>
+    <h1 style="font-size:1.4rem">{{ story.title }}</h1>
+    <p>{{ story.setup }}</p>
+  {% else %}
+    <h1 style="font-size:1.4rem">{{ story.title }}</h1>
+    <p>{{ story.premise }}</p>
+  {% endif %}
   <p>
     <strong>{{ state.missions_done }} of {{ state.missions_total }}</strong> missions ·
     <strong>{{ state.badges }}</strong> badges ·
-    about <strong>{{ state.minutes_left_main|round|int }} min</strong> left on the main story
+    about <strong>{{ state.minutes_left_main|round|int }} min</strong> left on the {{ "track" if story.track else "main story" }}
   </p>
   <p>
     Show:
@@ -48,7 +55,7 @@
       {% endif %}
     </div>
   {% else %}
-    <div class="pd-brief" data-guide="current-mission">The main story is complete. Every mission stays open, so try it again with other settings.</div>
+    <div class="pd-brief" data-guide="current-mission">{% if story.track %}This track is complete. Its missions stay open, or <a href="{{ url_for('pipeline_demo_routes.stories') }}">pick another track</a>.{% else %}The main story is complete. Every mission stays open, so try it again with other settings.{% endif %}</div>
   {% endif %}
 
   {% include "pipeline_demo/_data_panel.html" %}

@@ -14,16 +14,15 @@ import logging
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
-from kernel import trace
 from config import limiter
 from src.auth.decorators import login_required
 from src.dashboard.helpers import assert_can_modify_dataset
 
 from src.privacy.identifiers import detect_identifier_columns
 
-from . import concepts as concept_dictionary, headers, ols, pipeline, store
+from . import concepts as concept_dictionary, events, headers, ols, pipeline, store
 from .pipeline import CUSTOM, Mapping, MappingError, UndecidedIssues, UnitNeeded
-from .units import CONVERTIBLE, split_unit_suffix
+from .units import CONVERTIBLE
 from .values import AMBIGUITY_CHOICES, ISSUE_LABELS
 
 ROLES = ("admin", "curator", "tester")
@@ -45,10 +44,6 @@ def _rollback():
         g.db.rollback()
     except Exception:  # noqa: BLE001
         _log.warning("rollback failed", exc_info=True)
-
-
-def _emit(event, plain, technical):
-    trace.emit(event, plain=plain, technical=technical, pillar="standardisation")
 
 
 def _guard(dataset_id, fn, allow_version=False):
@@ -124,15 +119,6 @@ def _map_rows(header, suggestions, chosen, custom):
     return rows
 
 
-def _unit_for(column, key, previous):
-    c = concept_dictionary.get(key)
-    if key == CUSTOM or c is None or c.unit not in CONVERTIBLE:
-        return None
-    if previous is not None and previous.concept == key and previous.unit:
-        return previous.unit
-    return split_unit_suffix(headers.header_key(column))[1]
-
-
 def _verify_custom_terms():
     """Check the searched terms of a posted mapping against the ontology, BEFORE any database work, so no
     transaction waits on the network. At most MAX_VERIFY are checked; the rest count as unchecked (False).
@@ -185,7 +171,7 @@ def _map(cur, source, verdicts=None, over=0):
             mappings.append(Mapping(column, CUSTOM, None, code, label, "ols" if verified else "user", bool(verified)))
         else:
             sug = suggestions.get(column)
-            mappings.append(Mapping(column, key, _unit_for(column, key, saved.get(column)), None, None,
+            mappings.append(Mapping(column, key, headers.unit_for(column, key, saved.get(column)), None, None,
                                     "dictionary" if sug and sug.concept == key else "user"))
     try:
         pipeline.validate_mappings(header, mappings)
@@ -202,10 +188,7 @@ def _map(cur, source, verdicts=None, over=0):
     if unverified - over > 0:
         flash(f"{unverified - over} searched term(s) could not be checked against the ontology and are marked "
               "unverified.", "info")
-    _emit("standardise.mapping_saved",
-          f"You mapped {len(mappings)} of {len(header)} columns to standard terms.",
-          {"dataset_id": source["id"], "mapped_columns": len(mappings),
-           "unmapped_columns": len(header) - len(mappings)})
+    events.mapping_saved(source["id"], len(mappings), len(header))
     return redirect(url_for("standardise_routes.units", dataset_id=source["id"]))
 
 
@@ -287,10 +270,7 @@ def _units(cur, source):
         analysis = pipeline.analyse(header, data, mappings)
         converted = sum(i.converted for i in analysis.columns)
         n_columns = len(_unit_rows(analysis, mappings))
-        _emit("standardise.units_harmonised",
-              f"You set the units of {n_columns} concentration columns; {converted} values will be converted "
-              "to one unit.",
-              {"dataset_id": source["id"], "converted_values": converted, "concepts": n_columns})
+        events.units_harmonised(source["id"], n_columns, converted)
         return redirect(url_for("standardise_routes.issues", dataset_id=source["id"]))
     analysis = pipeline.analyse(header, data, mappings)
     return _page("standardise/units.html", source=source, units=_unit_rows(analysis, mappings), options=CONVERTIBLE)
@@ -350,15 +330,8 @@ def _issues(cur, source):
         return redirect(url_for("standardise_routes.issues", dataset_id=source["id"]))
     g.db.commit()
     if groups:
-        _emit("standardise.value_issues_resolved",
-              f"You decided what to do with {len(groups)} kinds of problem values ({outcome.resolved} values).",
-              {"dataset_id": source["id"], "issues": len(groups), "resolved": outcome.resolved})
-    _emit("standardise.dataset_created",
-          f"Created a standardised copy: {len(outcome.rows)} rows and {len(outcome.header)} columns. "
-          "The original is unchanged.",
-          {"dataset_id": made.dataset_id, "source_dataset_id": source["id"], "rows": len(outcome.rows),
-           "columns": len(outcome.header),
-           "concepts": sorted(d["concept"] for d in outcome.dictionary if d["concept"] and d["concept"] != CUSTOM)})
+        events.value_issues_resolved(source["id"], len(groups), outcome.resolved)
+    events.dataset_created(made.dataset_id, source["id"], outcome)
     return redirect(url_for("standardise_routes.result", version_id=made.dataset_id))
 
 

@@ -22,7 +22,7 @@ from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, gu
 from kernel.auth import login_required
 from kernel.trace import PILLARS
 
-from . import loading, recorder
+from . import loading, prepare as prepare_data, recorder
 from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
 from .progress import board_state
@@ -95,12 +95,43 @@ def _warn_guest_mode_mismatch():
                      "kept in hosted mode, but set FAIRDB_DEMO_MODE=hosted for a public demo.")
 
 
+def _quietly(read, default):
+    """A read the start page can do without: a missing table or a database error must not break it."""
+    try:
+        return read()
+    except Exception as exc:  # noqa: BLE001
+        recorder._safe_rollback(g.db)
+        _log.warning("the start page could not read the progress: %s", type(exc).__name__)
+        return default
+
+
+def _cards(logged_in):
+    """One entry per world: its run-through card and its track cards, with the user's progress."""
+    stories = load_stories()
+    mode = "hosted" if logged_in and guests.is_guest_account() else demo_mode()
+    progress = _quietly(lambda: recorder.latest_progress(g.db, g.user), {}) if logged_in else {}
+
+    def card(story, reusable):
+        slugs = {m.slug for m in story.missions() if mode == "local" or not m.local_only}
+        return {"story": story, "minutes": story.main_minutes(mode), "total": len(slugs),
+                "done": len(slugs & progress.get(story.slug, set())),
+                "can_continue": story.starts_from in reusable}
+
+    worlds = []
+    for world in sorted((s for s in stories.values() if s.track is None), key=lambda s: s.title):
+        reusable = {}
+        if logged_in and world.tracks and getattr(g, "role", None) != "accessor":
+            reusable = _quietly(lambda: loading.reusable_datasets(g.db, g.user, world), {})
+        worlds.append({"run": card(world, {}), "tracks": [card(stories[slug], reusable) for slug in world.tracks]})
+    return worlds
+
+
 def _render_start(logged_in):
     _warn_guest_mode_mismatch()
     return render_template(
         "pipeline_demo/start.html",
         base_template="dashboard/layout.html" if logged_in else "auth/login_layout.html",
-        stories=sorted(load_stories().values(), key=lambda s: s.title),
+        worlds=_cards(logged_in),
         logged_in=logged_in,
         mode=demo_mode(),
         guest_accounts=guest_accounts_enabled(),
@@ -128,7 +159,8 @@ def stories():
 @login_required(*DEMO_ROLES)
 def start_session():
     slug = (request.form.get("story") or "").strip()
-    if slug not in load_stories():
+    story = load_stories().get(slug)
+    if story is None or not story.available:
         abort(400, description="Unknown story")
     mode = "hosted" if guests.is_guest_account() else demo_mode()
     if g.role == "visualizer":
@@ -147,7 +179,14 @@ def start_session():
     except Exception:
         recorder._safe_rollback(g.db)
         raise
-    session["demo_session_id"] = session_id
+    session["demo_session_id"] = session_id       # before preparing: its events belong to this session
+    if story.starts_from != "none":
+        if g.role in DATA_ROLES:
+            keep = request.form.get("data") == "keep"
+            for category, message in prepare_data.prepare(g.db, session_id, g.user, story, keep):
+                flash(message, category)
+        else:
+            flash("This track's data could not be prepared: the accessor role cannot change data.", "warning")
     return redirect(url_for("pipeline_demo_routes.board"))
 
 
@@ -339,8 +378,9 @@ def board():
         return redirect(url_for("pipeline_demo_routes.start"))
     row, story, completed = ctx
     state = board_state(story, completed, row["mode"])
+    pillars = [p for p in PILLARS if any(a.pillar == p for a in story.acts)]
     pillar = request.args.get("pillar")
-    if pillar not in PILLARS:
+    if pillar not in pillars:
         pillar = None
     acts = []
     for act in story.acts:
@@ -400,7 +440,7 @@ def board():
         acts=acts,
         current=current,
         pillar=pillar,
-        pillars=PILLARS,
+        pillars=pillars,
         pillar_labels=PILLAR_LABELS,
         user_email=session.get("email", ""),
     )

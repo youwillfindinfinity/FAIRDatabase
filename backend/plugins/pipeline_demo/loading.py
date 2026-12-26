@@ -14,12 +14,13 @@ from kernel import datasets as kd, fair as kf, gdpr as kg, privacy, standardise 
 
 from . import recorder
 from .datasets import generate
+from .story import load_stories
 
 __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hidden_provider",
            "demo_main_tables", "drop_user_demo_datasets", "dataset_in_session", "identifier_hits",
            "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
            "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed",
-           "assert_gdpr_erased", "protected_copies"]
+           "assert_gdpr_erased", "protected_copies", "reusable_datasets", "link_datasets", "main_sites"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -104,10 +105,10 @@ def _load_one(cur, session_id, owner_id, story, site, path, role=None):
         header, rows = kd.read_table(path)
     except (kd.TableError, OSError) as exc:
         raise LoadError(f"The demo file for {site.name} could not be read: {exc}") from exc
-    made = kd.create_owned_dataset(
-        cur, owner_id=owner_id, name=f"{story.slug} {site.name}", columns=header[1:], rows=rows,
+    made = kd.create_owned_dataset(      # a repeated name gets a new random suffix: earlier copies are never touched
+        cur, owner_id=owner_id, name=f"{story.world or story.slug} {site.name}", columns=header[1:], rows=rows,
         patient_col=header[0],
-        description=f"Synthetic demo data: {site.name} ({story.title}). No real people.",
+        description=f"Synthetic demo data: {site.name} ({story.world_title or story.title}). No real people.",
         origin="Pipeline demo, synthetic data",
     )
     cur.execute(
@@ -406,3 +407,54 @@ def protected_copies(db, owner_id, dataset_ids) -> dict:
         recorder._safe_rollback(db)
         _log.warning("could not read the protected copies for the board")
         return {}
+
+
+def main_sites(story) -> list:
+    """The names of the sites a story starts with."""
+    return [ref.name for ref, _ in generate.site_files(story.dataset) if ref.role in ("main", "party")]
+
+
+def _world_slugs(story) -> list:
+    stories = load_stories()
+    world = stories.get(story.world)
+    return [story.world, *(world.tracks if world else ())]
+
+
+def reusable_datasets(db, owner_id, story) -> dict:
+    """The user's datasets of this story's world from earlier sessions that a track can continue with.
+
+    ``{"loaded": rows}`` when every starting site is there, and also ``{"standardised": rows}`` when every one of them
+    has a standardised copy; per site the newest dataset that qualifies. A missing key: that state is not available.
+    """
+    sites = main_sites(story)
+    with db.cursor() as cur:
+        if not _marker_exists(cur):
+            return {}
+        cur.execute(
+            f"SELECT d.site, d.role, d.dataset_id, d.table_name FROM {_MARKER} d "
+            "JOIN _fd.pipeline_demo_sessions s ON s.id = d.session_id "
+            "WHERE d.owner_id = %s AND s.story_slug = ANY(%s) ORDER BY d.dataset_id DESC",
+            (owner_id, _world_slugs(story)),
+        )
+        markers = [dict(site=r[0], role=r[1], dataset_id=r[2], table_name=r[3]) for r in cur.fetchall()]
+        copied = {r[0] for r in _derived(
+            cur, "SELECT source_dataset_id FROM _fd.dataset_versions WHERE owner_id = %s AND kind = 'standardised'",
+            (owner_id,))}
+    out = {}
+    for state, ok in (("loaded", lambda m: True), ("standardised", lambda m: m["dataset_id"] in copied)):
+        found = [next((m for m in markers if m["site"] == site and ok(m)), None) for site in sites]
+        if sites and all(found):
+            out[state] = found
+    return out
+
+
+def link_datasets(db, session_id, owner_id, rows) -> None:
+    """Mark existing demo datasets of the user as part of this session too. Nothing is copied."""
+    with db.cursor() as cur:
+        for r in rows:
+            cur.execute(
+                f"INSERT INTO {_MARKER} (session_id, dataset_id, table_name, site, role, owner_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (session_id, r["dataset_id"], r["table_name"], r["site"], r["role"], owner_id),
+            )
+    db.commit()

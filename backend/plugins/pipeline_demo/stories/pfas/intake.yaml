@@ -1,0 +1,61 @@
+track: intake
+title: 'Data intake: the spreadsheets arrive'
+setup: >
+  You are working with the Three Rivers consortium, three fictional hospitals that each hold their own
+  files on mothers and babies. Nothing is loaded yet: you load the synthetic files yourself and check
+  which columns could identify someone. All hospitals, people and data are made up.
+starts_from: none
+
+act:
+  slug: intake
+  title: The spreadsheets arrive
+  pillar: intake
+  missions:
+    - slug: load-data
+      title: Load the consortium data
+      kind: main
+      minutes: 1
+      briefing: >
+        The three hospitals have sent their spreadsheets. Load them into
+        FAIRDatabase so you can see what you are working with.
+      hints:
+        - Use the briefing bar's link to the upload step.
+        - Pick the ready-made PFAS dataset; it loads all three hospitals at once.
+      complete_when:
+        event: intake.dataset_loaded
+        where: {rows: {gte: 1}}
+      guide:
+        - {page: /demo/board, target: "guide:current-mission", action: look, say: "This is your current mission. It says what to do and why."}
+        - {page: /demo/board, target: "#pd-hint-btn", action: look, say: "Stuck? Press Hint for a tip."}
+        - {page: /demo/board, target: "#pd-drawer-btn", action: look, say: "Behind the scenes shows what the platform did, step by step."}
+        - {page: /demo/board, target: "guide:acts", action: look, say: "These are your missions. In the full run-through, finishing one act unlocks the next."}
+        - {page: /demo/board, target: "guide:load-data", say: "Click here to load the three hospitals' spreadsheets."}
+    - slug: find-identifiers
+      title: See which columns can identify people
+      kind: main
+      minutes: 1
+      briefing: >
+        Before anything else: which of these columns could point to a real
+        mother or child? The platform has flagged them. Check its suggestions:
+        names will be removed and patient numbers hashed before anything is
+        stored.
+      hints:
+        - 'Names and patient numbers identify someone on their own.'
+        - 'A birth date plus a postcode can identify someone too, in combination.'
+      complete_when: {event: intake.identifiers_reviewed}
+      guide:
+        - {page: /demo/board, target: "guide:review-identifiers", say: "Open the list of columns that can identify someone."}
+        - {page: /demo/datasets/, target: "guide:confirm-identifiers", say: "Read the flagged columns, then confirm you have reviewed them."}
+    - slug: hashed-ids
+      title: Look at the hashed patient IDs
+      kind: side
+      minutes: 0.5
+      briefing: >
+        Patient numbers never enter the database as they are. Open "behind the
+        scenes" to see what was stored instead, and why nobody can turn it back.
+      hints:
+        - 'The drawer shows one ID before and after hashing.'
+        - 'The hash uses a secret key held by the server, so guessing numbers and hashing them does not work.'
+      complete_when: {event: intake.pseudonyms_viewed}
+      guide:
+        - {page: /, target: "#pd-drawer-btn", say: "Open Behind the scenes to see the hashed patient IDs."}

@@ -10,6 +10,14 @@ that keep working after the demo.
 - **Stories** (`stories/*.yaml`): acts and missions. Acts unlock in story order; side missions are
   optional and earn badges. A mission completes when a feature emits the trace event named in its
   `complete_when`.
+- **Tracks**: a world file (`stories/pfas.yaml`) lists `tracks`; each track
+  (`stories/pfas/<track>.yaml`) holds one act and is a story of its own (`pfas-<track>`). The world
+  loads as the run-through, all acts in track order. Every mission is written once, in its track.
+- **Prepared start**: a track says where it `starts_from` (`none`, `loaded`, `standardised`).
+  Starting it loads the data, and standardises it with the default choices
+  (`kernel.standardise.standardise_defaults`: suggested terms, the unit in the column name, problem
+  values set to missing). Events of this work carry `prepared: true` and complete no mission. A user
+  with such datasets from an earlier session can continue with them (linked, not copied).
 - **Board** (`/demo/board`): progress, badges, minutes left, a filter per pillar.
 - **Briefing bar and drawer**: on every platform page during a demo session, the current mission
   and hints, and a "behind the scenes" log of what the platform just did.
@@ -24,10 +32,12 @@ plugin.py                  manifest
 routes.py                  blueprint: start page, sessions, board, state and events APIs
 mode.py                    hosted / local mode, guest-accounts flag
 catalogue.py               the trace events the stories listen for
+prepare.py                 the prepared start of a track
 story.py                   story dataclasses, YAML loading and validation, completion matching
 progress.py                board state: unlocked acts, current mission, minutes left
 recorder.py                demo sessions, event buffer, mission completion, purge hook
-stories/pfas.yaml          the PFAS story
+stories/pfas.yaml          the PFAS world: premise, dataset, track order
+stories/pfas/*.yaml        one act per track
 sql/001_schema.sql         _fd.pipeline_demo_sessions, _progress, _events
 templates/pipeline_demo/   start.html, board.html, _overlay.html, _pillars.html
 requirements.txt           PyYAML
@@ -50,8 +60,8 @@ Sub-pages are reached from inside the plugin.
 | Route | Who | What |
 |---|---|---|
 | `GET /demo/` | anyone | start page; signed-in users are sent to `/demo/stories` |
-| `GET /demo/stories` | signed in | the story list for signed-in users |
-| `POST /demo/sessions` | signed in | start a story (`story` form field) |
+| `GET /demo/stories` | signed in | the track menu for signed-in users |
+| `POST /demo/sessions` | signed in | start a story or track (`story`; `data=keep` continues with earlier datasets) |
 | `POST /demo/sessions/end` | signed in | end the current story |
 | `POST /demo/history/delete` | signed in | delete the user's demo sessions, events, progress |
 | `GET /demo/board` | signed in | mission board (`?pillar=` filters) |

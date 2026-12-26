@@ -61,7 +61,12 @@ def board_state(story: Story, completed, mode) -> BoardState:
 
 
 def newly_completed(story: Story, completed, event, technical, mode) -> list:
-    """Missions this event completes: open act, eligible, not yet done, conditions met."""
+    """Missions this event completes: open act, eligible, not yet done, conditions met.
+
+    An event marked ``prepared`` reports work the platform did for the user and completes nothing.
+    """
+    if technical.get("prepared") is True:
+        return []
     completed = frozenset(completed)
     unlocked = _unlocked(story, completed, mode)
     return [

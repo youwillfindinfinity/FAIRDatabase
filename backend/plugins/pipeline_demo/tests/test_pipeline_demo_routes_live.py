@@ -41,7 +41,7 @@ class TestSignedIn:
         try:
             resp = client.get("/demo/")
             assert resp.status_code == 302 and resp.headers["Location"].endswith("/demo/stories")
-            assert "Start this story" in client.get("/demo/stories").get_data(as_text=True)
+            assert "Full run-through" in client.get("/demo/stories").get_data(as_text=True)
             assert client.post("/demo/sessions", data={"story": "nope"}).status_code == 400
 
             resp = client.post("/demo/sessions", data={"story": "pfas"})
