@@ -36,9 +36,11 @@ act:
       minutes: 1
       briefing: >
         Which of these columns could point to a real mother or child? Check the columns the platform
-        flagged. Patient numbers are replaced by a keyed hash when the data is loaded; names and
-        other identifying columns are still in the loaded data (only you can see it), and the
-        protected copy made in the GDPR track removes or generalises them.
+        flagged. Patient numbers are replaced by a hash when the data is loaded; names and other
+        identifying columns are still in the loaded data (only you can see it). In the protected
+        copy made in the GDPR track, names are always left out; other identifying details are made
+        less precise or removed as you choose in the plan; a detail you leave unticked is copied
+        unchanged.
       hints:
         - 'Names and patient numbers identify someone on their own.'
         - 'A birth date plus a postcode can identify someone too, in combination.'
@@ -52,10 +54,10 @@ act:
       minutes: 0.5
       briefing: >
         Patient numbers never enter the database as they are. Open "behind the
-        scenes" to see what was stored instead, and why nobody can turn it back.
+        scenes" to see what was stored instead, and whether it could be guessed back.
       hints:
         - 'The drawer shows one ID before and after hashing.'
-        - 'The hash uses a secret key held by the server, so guessing numbers and hashing them does not work.'
+        - 'With a secret key set on the server, guessing numbers and hashing them does not work; the drawer says which kind of hash was used.'
       complete_when: {event: intake.pseudonyms_viewed}
       guide:
         - {page: /, target: "#pd-drawer-btn", say: "Open Behind the scenes to see the hashed patient IDs."}

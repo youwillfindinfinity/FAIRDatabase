@@ -486,12 +486,25 @@ def test_a_run_is_compared_only_with_a_run_on_another_number_of_sites(api):
     assert "state.sites !== prev.sites" in c.get("/fl/train").get_data(as_text=True)
 
 
-@pytest.mark.parametrize("left, advice", [(2.0, True), (None, False), (20.0, False)])
-def test_a_used_up_budget_says_how_to_get_going_again(api, monkeypatch, left, advice):
+@pytest.mark.parametrize("left, asked", [(2.0, True), (None, False), (20.0, False)])
+def test_a_used_up_budget_asks_for_advice_and_adds_it(api, monkeypatch, left, asked):
+    """The plugin knows no demo: whoever registered a hook on ``kernel.fl`` says how to get going again."""
     c, st = api
     st["problems"] = ["Site 1: the privacy budget has 2 left and the run needs 10."]
+    calls = []
     monkeypatch.setattr(tr.kfl, "remaining", lambda cur, ids, owner: left)
+    monkeypatch.setattr(tr.kfl, "budget_advice", lambda cur, owner, ids, smallest: calls.append((ids, smallest)) or "Do this.")
     error = post(c, "/fl/train/start", dataset_ids=[1, 2, 3], target_concept=TARGET).get_json()["error"]
-    assert error.startswith(st["problems"][0])
-    assert (tr.FRESH_ADVICE in error) is advice
-    assert "federated learning track" in tr.FRESH_ADVICE and "Start with fresh data" in tr.FRESH_ADVICE
+    assert error == st["problems"][0] + (" Do this." if asked else "")
+    assert calls == ([([100, 101, 102], 2.0)] if asked else [])
+
+
+def test_the_advice_hook_never_breaks_the_refusal(monkeypatch):
+    from kernel import fl as kfl
+
+    def boom(*a):
+        raise RuntimeError("x")
+    monkeypatch.setattr(kfl, "_advisers", [boom, lambda *a: None])
+    assert kfl.budget_advice(None, "u", [1], 2.0) is None
+    monkeypatch.setattr(kfl, "_advisers", [boom, lambda *a: "Do this."])
+    assert kfl.budget_advice(None, "u", [1], 2.0) == "Do this."

@@ -18,6 +18,7 @@ NO_BUDGET = ("No privacy budget is set for this data. Federated learning spends 
 
 
 DEFAULT_RUN_EPSILON = 10.0          # what one training run spends unless the user chooses less
+MIN_RUN_EPSILON = 1.0               # the smallest epsilon a run may be given
 
 def _each(amount, n):
     return list(amount) if isinstance(amount, (list, tuple)) else [float(amount)] * n

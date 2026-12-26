@@ -1,12 +1,12 @@
 track: gdpr
 title: 'GDPR: could anyone be recognised?'
 setup: >
-  The three fictional hospitals' files have already been loaded and standardised; patient
-  numbers were replaced by a keyed hash when the data was loaded. Names, birth dates,
+  The three fictional hospitals' synthetic files have already been loaded and standardised;
+  patient numbers were replaced by a hash when the data was loaded. Names, birth dates,
   postcodes and delivery dates are still in the loaded data (only you can see it), and
-  together they could single out one mother. In this track you make a protected copy that
-  leaves the names out and makes the other details less precise or removes them; the data is
-  synthetic, with no real people in it.
+  together they could single out one mother. In the protected copy you make in this track,
+  names are always left out; other identifying details are made less precise or removed as you
+  choose in the plan; a detail you leave unticked is copied unchanged.
 starts_from: standardised
 
 act:
@@ -19,7 +19,7 @@ act:
       kind: main
       minutes: 2
       briefing: >
-        Patient numbers were replaced by a keyed hash when the data was loaded, but names and other
+        Patient numbers were replaced by a hash when the data was loaded, but names and other
         identifying columns are still in the loaded data (only you can see it). The protected copy
         leaves names out, yet a birth date, a postcode and a delivery date together can still single
         out one mother. Measure how many people stand out.

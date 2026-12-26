@@ -44,10 +44,10 @@ def prepare(db, session_id, owner_id, story, keep) -> list:
     notes = []
     try:
         if keep:
-            rows = loading.reusable_datasets(db, owner_id, story).get(story.starts_from)
-            if rows and loading.spends_budget(story) and loading.budget_spent(db, owner_id, rows):
+            rows, spent = loading.continuable(db, owner_id, story)
+            if spent:
                 notes.append(("info", BUDGET_SPENT))
-            elif rows:
+            if rows:
                 loading.link_datasets(db, session_id, owner_id, rows)
                 return [("info", CONTINUED)]
         with recorder.preparing():

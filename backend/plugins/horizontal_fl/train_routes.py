@@ -50,8 +50,6 @@ ALREADY_RUN = "This task already has a training run. Create a new task to train 
 BAD_PREVIOUS = "The earlier run you named was not found."
 MAX_ROUNDS = dpsgd.MAX_STEPS // dpsgd.DEFAULTS["local_steps"]          # rounds x local steps is capped: see dpsgd.MAX_STEPS
 DEFAULTS = {"rounds": dpsgd.DEFAULTS["rounds"], "epsilon": kfl.DEFAULT_RUN_EPSILON}
-FRESH_ADVICE = ("You can choose a smaller epsilon, or start over: in the pipeline demo, start the federated learning "
-                "track, choose \"Start with fresh data\" and train on those new datasets.")
 SAME_HOSPITAL = ("Two of the chosen datasets look like copies of the same hospital. Choose each hospital once: the same "
                  "patients would be counted and charged twice.")
 _COPY_SUFFIX = re.compile(r"_[0-9a-f]{8}$")
@@ -87,7 +85,7 @@ def _number(payload, key, lo, hi, kind=float):
 def _settings(payload, role):
     """Only the rounds and epsilon are the user's to set: the clip, the batch, the learning rate and the steps are fixed defaults,
     chosen once on the generated data and never tuned on a user's dataset (see ``dpsgd``)."""
-    s = training.Settings(rounds=_number(payload, "rounds", 1, MAX_ROUNDS, int), epsilon=_number(payload, "epsilon", 1.0, 10.0))
+    s = training.Settings(rounds=_number(payload, "rounds", 1, MAX_ROUNDS, int), epsilon=_number(payload, "epsilon", kfl.MIN_RUN_EPSILON, 10.0))
     cap = tester_cap_error(role, rounds=s.rounds)
     if cap:
         raise RequestProblem(cap)
@@ -167,13 +165,15 @@ def _previous(owner, payload, target, charge_ids):
     return None
 
 
-def _used_up(cur, ids, owner, needed):
-    """Has any site's chain an enrolled budget with less than ``needed`` left? Only decides which advice to add: never raises."""
+def _budget_advice(cur, ids, owner, needed):
+    """What to add to the refusal when an enrolled budget has less than ``needed`` left: see ``kernel.fl``. Never raises."""
     try:
-        return any(x is not None and x + 1e-9 < needed for x in (kfl.remaining(cur, [i], owner) for i in ids))
+        left = {i: kfl.remaining(cur, [i], owner) for i in ids}
+        short = {i: x for i, x in left.items() if x is not None and x + 1e-9 < needed}
+        return kfl.budget_advice(cur, owner, list(short), min(short.values())) if short else None
     except Exception as exc:  # noqa: BLE001 — the class only
         _log.warning("could not read the remaining budgets: %s", type(exc).__name__)
-        return False
+        return None
 
 
 def launch(cur, owner, payload, settings, task=None):
@@ -211,9 +211,8 @@ def launch(cur, owner, payload, settings, task=None):
         # contract's shared statistics and the held-out scores are outside it): the check is simply that every chain has that much left. No calibration here: it runs in the background job (about half a second per hospital size).
         problems = kfl.problems(cur, charge_ids, owner, settings.epsilon)
         if problems:
-            message = problems[0]
-            if _has("pipeline_demo_routes") and _used_up(cur, charge_ids, owner, settings.epsilon):
-                message = f"{message} {FRESH_ADVICE}"
+            advice = _budget_advice(cur, charge_ids, owner, settings.epsilon)
+            message = f"{problems[0]} {advice}" if advice else problems[0]
             return _fail(message, problems=problems, budget=True)
         previous = _previous(owner, payload, contract["target"]["concept"], charge_ids)
         data = []

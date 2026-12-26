@@ -154,7 +154,7 @@ def prep(monkeypatch):
     monkeypatch.setattr(loading, "load_sites", lambda db, sid, owner, story, roles: calls["load"].append(roles))
     monkeypatch.setattr(loading, "session_datasets", lambda db, sid: _rows())
     monkeypatch.setattr(loading, "standardised_versions", lambda db, sid: {})
-    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story: {})
+    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story, usable=None: {})
     monkeypatch.setattr(loading, "link_datasets", lambda db, sid, owner, rows: calls["link"].append(rows))
     monkeypatch.setattr(prepare.ks, "standardise_defaults", lambda cur, owner, did: calls["standardise"].append(did) or 100 + did)
     return calls
@@ -182,7 +182,7 @@ def test_prepare_brings_the_data_to_where_the_track_starts(prep, slug, load, std
 
 
 def test_continuing_links_the_earlier_datasets_and_copies_nothing(prep, monkeypatch):
-    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story: {"standardised": _rows()})
+    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story, usable=None: {"standardised": _rows()})
     messages = run_prepare("pfas-gdpr", keep=True)
     assert prep["link"] == [_rows()] and prep["load"] == [] and prep["standardise"] == []
     assert messages == [("info", "Your datasets from an earlier session are ready to use.")]
@@ -271,7 +271,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "get_db", lambda *a, **k: db)
     monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
     monkeypatch.setattr(recorder, "latest_progress", lambda db, owner: {"pfas-intake": {"load-data"}})
-    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story: {"loaded": _rows()} if story.world else {})
+    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story, usable=None: {"loaded": _rows()} if story.world else {})
     monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [])
     c = app.test_client()
     with c.session_transaction() as s:

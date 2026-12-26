@@ -19,7 +19,9 @@ that keep working after the demo.
   values set to missing). Events of this work carry `prepared: true` and complete no mission. A user
   with such datasets from an earlier session can continue with them (linked, not copied).
   The federated track is not continued when a dataset has less privacy budget left than one default
-  run needs. A user keeps at most four copies of each site's sample data.
+  run needs. A user keeps at most four copies of each site's sample data; at that
+  number "Add another site" links the newest copy that still has budget. Continuing the federated
+  track takes, per site, the newest dataset that still has budget.
 - **Board** (`/demo/board`): progress, badges, minutes left, a filter per pillar.
 - **Briefing bar and drawer**: on every platform page during a demo session, the current mission
   and hints, and a "behind the scenes" log of what the platform just did.

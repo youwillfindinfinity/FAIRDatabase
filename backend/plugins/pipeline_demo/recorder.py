@@ -31,6 +31,7 @@ __all__ = [
     "warn_if_off_catalogue",
     "on_trace",
     "flush_events",
+    "flush_now",
     "overlay_visible",
     "purge_owner",
     "discard_events",
@@ -320,6 +321,11 @@ def flush_events(response):
         _safe_rollback(db)
         _log.exception("could not record demo events for session %s", session_id)
     return response
+
+
+def flush_now() -> None:
+    """Write the events buffered so far, for a view that shows what they complete in the same response."""
+    flush_events(None)
 
 
 def overlay_visible() -> bool:

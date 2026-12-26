@@ -67,7 +67,7 @@ act:
         What if one party held the clinical measurements and another the lab
         results, for the same mothers? Try vertical federated learning.
       hints:
-        - 'Patients are matched by keyed hashes; neither side sees the other''s IDs.'
+        - 'Patients are matched by hashes of their IDs; neither side sees the other''s IDs.'
         - 'Only patients that both parties have can be used for training.'
       complete_when:
         event: fl.vertical_finished

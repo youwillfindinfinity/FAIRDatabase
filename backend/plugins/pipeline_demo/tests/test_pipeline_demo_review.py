@@ -11,6 +11,7 @@ import pytest
 os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
 
 import app as app_module
+from kernel import trace
 from plugins.pipeline_demo import loading, prepare, recorder, routes as demo_routes
 from plugins.pipeline_demo.datasets import generate, pfas
 from plugins.pipeline_demo.story import load_stories
@@ -47,15 +48,53 @@ def test_no_text_says_that_names_are_removed_when_the_data_is_loaded():
     assert "Names are removed" not in source
 
 
+PLAN_WORDS = ("names are always left out; other identifying details are made less precise or removed as you choose in the "
+              "plan; a detail you leave unticked is copied unchanged")
+
+
 def test_the_gdpr_and_intake_texts_say_what_really_happens():
     stories = load_stories()
     gdpr, intake = stories["pfas-gdpr"], stories["pfas-intake"].mission("find-identifiers")
-    for text in (gdpr.mission("find-risk").briefing, intake.briefing, demo_routes.IDENTIFIERS_NOTED):
-        text = " ".join(text.split())
-        assert "keyed hash" in text and "when the data is loaded" in text.replace("was loaded", "is loaded")
-        assert "still in the loaded data (only you can see it)" in text
+    briefing = " ".join(gdpr.mission("find-risk").briefing.split())
+    for text in (briefing, " ".join(intake.briefing.split())):
+        assert "by a hash when the data" in text and "still in the loaded data (only you can see it)" in text
         assert "protected copy" in text
+    for text in (" ".join(gdpr.setup.split()), " ".join(intake.briefing.split()), " ".join(demo_routes.identifiers_noted(None).split())):
+        assert PLAN_WORDS in text
     assert "still in the loaded data (only you can see it)" in " ".join(gdpr.setup.split())
+
+
+def test_no_story_text_promises_a_keyed_hash():
+    """Whether the hash is keyed depends on the server's settings: only what the server says at run time may claim it."""
+    for text in _all_texts():
+        assert "keyed" not in text.lower() and "secret key held by the server" not in text, text
+
+
+@pytest.mark.parametrize("algorithm, said, unsaid", [
+    ("HMAC-SHA256", "replaced by a keyed hash", "plain hash"),
+    ("SHA-256", "replaced by a plain hash; an admin should set the pseudonym key", "keyed"),
+    (None, "replaced by a hash", "keyed"),
+])
+def test_the_message_after_the_review_names_the_hash_the_server_used(monkeypatch, algorithm, said, unsaid):
+    app = app_module.create_app()
+    app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    story = load_stories()["pfas"]
+    monkeypatch.setattr(app_module, "get_db", lambda *a, **k: Lite())
+    monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
+    monkeypatch.setattr(demo_routes, "_session_context", lambda: ({"id": 9, "mode": "local"}, story, set()))
+    monkeypatch.setattr(loading, "dataset_in_session", lambda *a: "t1")
+    monkeypatch.setattr(loading, "identifier_hits", lambda *a: [])
+    monkeypatch.setattr(loading, "identifiers_already_reviewed", lambda *a: False)
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [{"dataset_id": 7, "site": SITES[0], "first_table": "x"}])
+    monkeypatch.setattr(loading, "pseudonym_example",
+                        lambda *a: None if algorithm is None else (7, algorithm, "SE-1", "ab"))
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user"], s["email"] = USER, "c@test.com"
+    assert c.post("/demo/datasets/7/identifiers", data={"reviewed": "on"}).status_code == 302
+    with c.session_transaction() as s:
+        (message,) = [m for _, m in s["_flashes"]]
+    assert said in message and unsaid not in message
 
 
 def test_the_protected_copy_does_leave_the_name_column_out():
@@ -192,8 +231,8 @@ def test_at_four_sets_no_fresh_copy_is_made():
         assert loading.copies_at_cap(cur, USER, story, SITES)
         assert not loading.copies_at_cap(cur, USER, story, ["Northgate Hospital"])
     assert loading.MAX_SETS == 4
-    for words in ("Continue with my data", "Delete my demo history"):
-        assert words in loading.TOO_MANY
+    assert "Delete my demo history to make room" in loading.TOO_MANY and "Continue" not in loading.TOO_MANY
+    assert "Delete my demo history to make room" in loading.TOO_MANY_CONTINUE and "Continue with my data" in loading.TOO_MANY_CONTINUE
 
 
 def test_load_sites_refuses_a_fifth_set_under_an_owner_lock(monkeypatch, tmp_path):
@@ -252,7 +291,7 @@ def test_an_unreadable_budget_is_not_offered(monkeypatch):
 
 def test_prepare_takes_fresh_data_when_the_budget_is_spent(monkeypatch):
     calls = []
-    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story: {"standardised": _rows()})
+    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story, usable=None: {} if usable else {"standardised": _rows()})
     monkeypatch.setattr(loading, "budget_spent", lambda db, owner, rows: True)
     monkeypatch.setattr(loading, "link_datasets", lambda *a: pytest.fail("must not link"))
     monkeypatch.setattr(loading, "load_sites", lambda *a: calls.append("load"))
@@ -275,7 +314,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "get_db", lambda *a, **k: Lite())
     monkeypatch.setattr(decorators, "_load_role", lambda uid: "curator")
     monkeypatch.setattr(recorder, "latest_progress", lambda db, owner: {})
-    monkeypatch.setattr(loading, "reusable_datasets", lambda db, owner, story: {"standardised": _rows(), "loaded": _rows()})
+    monkeypatch.setattr(loading, "reusable_datasets",
+                        lambda db, owner, story, usable=None: {} if usable else {"standardised": _rows(), "loaded": _rows()})
     monkeypatch.setattr(loading, "budget_spent", lambda db, owner, rows: False)
     monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [])
     c = app.test_client()
@@ -311,13 +351,16 @@ def test_the_menu_says_which_tracks_start_with_prepared_data(client):
     assert stories["pfas-passport"].title in soon and stories["pfas-passport"].title not in prepared + nothing
 
 
-def test_at_the_cap_a_fresh_start_is_refused_before_the_open_session_ends(client, monkeypatch):
+@pytest.mark.parametrize("slug, offered", [("pfas-fair", True), ("pfas-fl", False)])
+def test_at_the_cap_a_fresh_start_is_refused_before_the_open_session_ends(client, monkeypatch, slug, offered):
+    """Continue is only mentioned when this card shows it (the federated card has none when every budget is spent)."""
     monkeypatch.setattr(loading, "copies_at_cap", lambda cur, owner, story, sites: True)
+    monkeypatch.setattr(loading, "budget_spent", lambda db, owner, rows: not offered)
     monkeypatch.setattr(recorder, "start_session", lambda *a, **k: pytest.fail("must not start"))
-    r = client.post("/demo/sessions", data={"story": "pfas-fair", "data": "fresh"})
+    r = client.post("/demo/sessions", data={"story": slug, "data": "fresh"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/demo/stories")
     with client.session_transaction() as s:
-        assert ("warning", loading.TOO_MANY) in s["_flashes"]
+        assert s["_flashes"] == [("warning", loading.TOO_MANY_CONTINUE if offered else loading.TOO_MANY)]
 
 
 def test_at_the_cap_continuing_still_starts(client, monkeypatch):
@@ -389,3 +432,110 @@ def test_events_of_a_run_older_than_the_session_are_not_recorded():
 
     assert recorder.record_events(DB(), 9, USER, [finished("old")]) == [] and stored == []
     assert recorder.record_events(DB(), 9, USER, [finished("new")]) == ["train"] and stored == ["fl.training_finished"]
+
+
+# ---- no dead ends at the cap --------------------------------------------------------------------
+
+NORTHGATE = "Northgate Hospital"
+
+
+def _four_sets(db):
+    for n in range(4):
+        _sets(db, USER, 1 + 3 * n, n + 1, copied=True)
+        db.db.execute("INSERT INTO _fd.pipeline_demo_datasets VALUES (?, ?, ?, ?, 'held_back', ?)",
+                      (n + 1, 50 + n, f"t{50 + n}", NORTHGATE, USER))
+    db.db.execute("INSERT INTO _fd.pipeline_demo_sessions VALUES (9, ?, 'pfas-fl')", (USER,))
+
+
+@pytest.mark.parametrize("spent, linked", [((), 53), ((53,), 52), ((50, 51, 52, 53), 53)])
+def test_at_the_cap_adding_a_site_links_the_newest_usable_copy(monkeypatch, tmp_path, spent, linked):
+    monkeypatch.setattr(generate, "DATASETS_DIR", tmp_path)
+    generate._verified.clear()
+    db = Lite()
+    _four_sets(db)
+    monkeypatch.setattr(loading, "budget_spent", lambda db_, owner, rows: any(r["dataset_id"] in spent for r in rows))
+    monkeypatch.setattr(loading.kd, "create_owned_dataset", lambda *a, **k: pytest.fail("no copy"))
+    done = loading.load_sites(db, 9, USER, load_stories()["pfas-fl"], ("held_back",))
+    assert [(site.name, made) for site, made in done] == [(NORTHGATE, None)]
+    got = db.db.execute("SELECT dataset_id, role FROM _fd.pipeline_demo_datasets WHERE session_id = 9").fetchall()
+    assert got == [(linked, "held_back")]
+
+
+def test_at_the_cap_the_main_sites_are_still_refused_without_naming_continue(monkeypatch, tmp_path):
+    monkeypatch.setattr(generate, "DATASETS_DIR", tmp_path)
+    generate._verified.clear()
+    db = Lite()
+    _four_sets(db)
+    with pytest.raises(loading.TooManyCopies) as exc:
+        loading.load_sites(db, 9, USER, load_stories()["pfas-fl"], ("main", "party"))
+    assert str(exc.value) == loading.TOO_MANY
+
+
+def test_the_board_says_the_linked_site_was_added(client, monkeypatch):
+    story = load_stories()["pfas-fl"]
+    monkeypatch.setattr(demo_routes, "_session_context", lambda: ({"id": 9, "mode": "local"}, story, set()))
+    monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [{"role": "main"}])
+    ref = generate.site_files(story.dataset)[-1][0]
+    monkeypatch.setattr(loading, "load_sites", lambda *a: [(ref, None)])
+    client.post("/demo/datasets/add-site")
+    with client.session_transaction() as s:
+        assert s["_flashes"] == [("info", demo_routes.LINKED_SITE)]
+
+
+def test_the_federated_track_continues_with_the_newest_set_that_has_budget(monkeypatch):
+    db = Lite()
+    _sets(db, USER, 1, 1, copied=True)
+    _sets(db, USER, 4, 2, copied=True)
+    story = load_stories()["pfas-fl"]
+    monkeypatch.setattr(loading, "budget_spent", lambda db_, owner, rows: any(r["dataset_id"] in (4, 6) for r in rows))
+    rows, spent = loading.continuable(db, USER, story)
+    assert [r["dataset_id"] for r in rows] == [1, 5, 3] and not spent          # per site
+    monkeypatch.setattr(loading, "budget_spent", lambda *a: True)
+    assert loading.continuable(db, USER, story) == (None, True)
+    rows, spent = loading.continuable(db, USER, load_stories()["pfas-gdpr"])     # other tracks: the newest
+    assert [r["dataset_id"] for r in rows] == [4, 5, 6] and not spent
+
+
+# ---- a board that announces a finished run ------------------------------------------------------
+
+def test_the_board_shows_the_mission_an_announced_run_completes(client, monkeypatch):
+    story = load_stories()["pfas-fl"]
+    done = set()
+    monkeypatch.setattr(demo_routes, "_session_context", lambda: ({"id": 9, "mode": "local"}, story, set(done)))
+    monkeypatch.setattr(demo_routes.kernel_jobs, "announce",
+                        lambda db, owner: trace.emit("fl.training_finished", plain="p", technical={}, pillar="fl"))
+    monkeypatch.setattr(recorder, "record_events", lambda db, sid, owner, events: done.add("train") or ["train"])
+    monkeypatch.setattr(recorder, "completed_missions", lambda db, sid: set(done))
+    with client.session_transaction() as s:
+        s["demo_session_id"] = 9
+    html = client.get("/demo/board").get_data(as_text=True)
+    assert "This track is complete" in html and "<strong>1 of " in html
+
+
+# ---- what to do when a budget is used up --------------------------------------------------------
+
+def _advice_db():
+    db = Lite()
+    _sets(db, USER, 1, 1, copied=True)                                      # originals 1..3, standardised 101..103
+    db.db.execute("INSERT INTO _fd.dataset_versions VALUES (201, 101, 'protected', ?, 1)", (USER,))
+    return db
+
+
+@pytest.mark.parametrize("ids, session_id, left, expected", [
+    ([101], 1, 2.0, "smaller"), ([201], 1, 1.0, "smaller"), ([1], 1, 0.5, "over"), ([101], 1, 0.0, "over"),
+    ([999], 1, 2.0, None), ([101], 2, 2.0, None), ([101], None, 2.0, None),
+])
+def test_advice_is_given_for_the_demo_sessions_datasets_only(ids, session_id, left, expected):
+    app = app_module.create_app()
+    db = _advice_db()
+    with app.test_request_context():
+        from flask import session
+        if session_id is not None:
+            session["demo_session_id"] = session_id
+        with db.cursor() as cur:
+            advice = demo_routes.budget_advice(cur, USER, ids, left)
+    if expected is None:
+        assert advice is None
+    else:
+        assert "federated learning track" in advice and "Start with fresh data" in advice
+        assert ("smaller epsilon" in advice) is (expected == "smaller")

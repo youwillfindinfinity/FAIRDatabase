@@ -48,7 +48,7 @@ def in_session(monkeypatch, slug="pfas"):
 def test_load_calls_the_loader_for_main_and_party(client, monkeypatch):
     in_session(monkeypatch)
     calls = []
-    monkeypatch.setattr(loading, "load_sites", lambda db, sid, owner, story, roles: calls.append(roles) or [1])
+    monkeypatch.setattr(loading, "load_sites", lambda db, sid, owner, story, roles: calls.append(roles) or [("site", "made")])
     r = client.post("/demo/datasets/load")
     assert r.status_code == 302 and r.headers["Location"].endswith("/demo/board")
     assert calls == [("main", "party")]
@@ -77,7 +77,7 @@ def test_add_site_loads_the_held_back_site(client, monkeypatch):
     in_session(monkeypatch)
     monkeypatch.setattr(loading, "session_datasets", lambda db, sid: [{"role": "main"}])
     calls = []
-    monkeypatch.setattr(loading, "load_sites", lambda db, sid, owner, story, roles: calls.append(roles) or [1])
+    monkeypatch.setattr(loading, "load_sites", lambda db, sid, owner, story, roles: calls.append(roles) or [("site", "made")])
     client.post("/demo/datasets/add-site")
     assert calls == [("held_back",)]
 

@@ -11,6 +11,7 @@ from flask import (
     current_app,
     flash,
     g,
+    has_request_context,
     jsonify,
     redirect,
     render_template,
@@ -19,7 +20,7 @@ from flask import (
     url_for,
 )
 
-from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, guests, jobs as kernel_jobs, overlays, trace
+from kernel import audit, cards as kernel_cards, datasets as kernel_datasets, fl as kfl, guests, jobs as kernel_jobs, overlays, trace
 from kernel.auth import login_required
 from kernel.limits import limiter, user_key
 from kernel.trace import PILLARS
@@ -36,9 +37,17 @@ DEMO_ROLES = ("admin", "curator", "accessor", "visualizer", "tester")
 
 DATA_ROLES = ("admin", "curator", "tester")
 
-IDENTIFIERS_NOTED = ("Thanks, noted. Patient numbers were replaced by a keyed hash when the data was loaded. Names and "
-                     "other identifying columns are still in the loaded data (only you can see it); the protected copy "
-                     "made in the GDPR track removes or generalises them.")
+_HASH_USED = {"HMAC-SHA256": "a keyed hash", "SHA-256": "a plain hash; an admin should set the pseudonym key"}
+LINKED_SITE = "You already have the most copies of this site's sample data, so your newest copy was added."
+
+
+def identifiers_noted(algorithm) -> str:
+    """``algorithm``: how the stored patient numbers were checked to be hashed, or None when that cannot be told."""
+    return (f"Thanks, noted. When the data was loaded, patient numbers were replaced by {_HASH_USED.get(algorithm, 'a hash')}. "
+            "Names and other identifying columns are still in the loaded data (only you can see it). In the protected copy "
+            "made in the GDPR track, names are always left out; other identifying details are made less precise or removed "
+            "as you choose in the plan; a detail you leave unticked is copied unchanged.")
+
 
 _log = logging.getLogger(__name__)
 _mode_warned = False
@@ -50,6 +59,20 @@ guests.on_purge(recorder.purge_guest_owner)
 overlays.register("pipeline_demo/_overlay.html", recorder.overlay_visible)
 routes.after_app_request(recorder.flush_events)
 kernel_datasets.register_hidden_tables(loading.hidden_provider)
+
+def budget_advice(cur, owner_id, dataset_ids, left):
+    """For a training run of a demo session's datasets refused for a used-up budget: how to get going again."""
+    session_id = session.get("demo_session_id") if has_request_context() else None
+    if session_id is None or not any(loading.in_session_lineage(cur, session_id, owner_id, i) for i in dataset_ids):
+        return None
+    start_over = ("start over: in the pipeline demo, start the federated learning track, choose \"Start with fresh "
+                  "data\" and train on those new datasets.")
+    if left >= kfl.MIN_RUN_EPSILON:
+        return f"You can choose a smaller epsilon, or {start_over}"
+    return f"To train again, {start_over}"
+
+
+kfl.register_budget_advice(budget_advice)
 
 PILLAR_LABELS = {
     "intake": "Data intake",
@@ -120,11 +143,12 @@ def _cards(logged_in):
 
     def card(story, reusable):
         slugs = {m.slug for m in story.missions() if mode == "local" or not m.local_only}
-        rows = reusable.get(story.starts_from)
-        spent = bool(rows) and loading.spends_budget(story) and loading.budget_spent(g.db, g.user, rows)
+        rows, spent = None, False
+        if reusable.get(story.starts_from):
+            rows, spent = _quietly(lambda: loading.continuable(g.db, g.user, story, reusable), (None, False))
         return {"story": story, "minutes": story.main_minutes(mode), "total": len(slugs),
                 "done": len(slugs & progress.get(story.slug, set())),
-                "can_continue": bool(rows) and not spent, "note": BUDGET_SPENT if spent else None}
+                "can_continue": bool(rows), "note": BUDGET_SPENT if spent else None}
 
     worlds = []
     for world in sorted((s for s in stories.values() if s.track is None), key=lambda s: s.title):
@@ -164,21 +188,22 @@ def stories():
     return _render_start(logged_in=True)
 
 
-def _fresh_copy_refused(story, keep):
-    """Would starting this track make a copy of the sample data beyond the cap? Asked before the open session is ended;
-    ``loading.load_sites`` checks again under a lock."""
+def _fresh_copy_refusal(story, keep):
+    """The sentence to show when starting this track would copy the sample data beyond the cap, else None. Asked before the
+    open session is ended; ``loading.load_sites`` checks again under a lock."""
     if story.starts_from == "none" or getattr(g, "role", None) == "accessor":
-        return False
+        return None
 
     def check():
-        if keep:
-            rows = loading.reusable_datasets(g.db, g.user, story).get(story.starts_from)
-            if rows and not (loading.spends_budget(story) and loading.budget_spent(g.db, g.user, rows)):
-                return False
+        rows, _ = loading.continuable(g.db, g.user, story)
+        if keep and rows:
+            return None
         with g.db.cursor() as cur:
-            return loading.copies_at_cap(cur, g.user, story, loading.main_sites(story))
+            if not loading.copies_at_cap(cur, g.user, story, loading.main_sites(story)):
+                return None
+        return loading.TOO_MANY_CONTINUE if rows else loading.TOO_MANY
 
-    return _quietly(check, False)
+    return _quietly(check, None)
 
 
 @routes.post("/sessions")
@@ -190,8 +215,9 @@ def start_session():
     if story is None or not story.available:
         abort(400, description="Unknown story")
     keep = request.form.get("data") == "keep"
-    if _fresh_copy_refused(story, keep):
-        flash(loading.TOO_MANY, "warning")
+    refusal = _fresh_copy_refusal(story, keep)
+    if refusal:
+        flash(refusal, "warning")
         return redirect(url_for("pipeline_demo_routes.stories"))
     mode = "hosted" if guests.is_guest_account() else demo_mode()
     if g.role == "visualizer":
@@ -310,7 +336,10 @@ def _load(roles, need_main=False):
         _log.exception("loading the demo data failed")
         flash("The data could not be loaded. Please try again.", "warning")
         return _board()
-    flash(f"Loaded {len(created)} dataset(s)." if created else "The data is already loaded.", "info")
+    if any(made is None for _, made in created):
+        flash(LINKED_SITE, "info")
+    else:
+        flash(f"Loaded {len(created)} dataset(s)." if created else "The data is already loaded.", "info")
     return _board()
 
 
@@ -357,8 +386,24 @@ def use_example():
         _log.exception("loading the example file failed")
         flash("The file could not be loaded. Please try again.", "warning")
         return _board()
-    flash(f"Loaded {match[0].name}." if done else f"{match[0].name} is already loaded.", "info")
+    if done == "linked":
+        flash(LINKED_SITE, "info")
+    else:
+        flash(f"Loaded {match[0].name}." if done else f"{match[0].name} is already loaded.", "info")
     return _board()
+
+
+def _hash_used(row, story, dataset_id):
+    """The algorithm of this dataset's stored patient numbers, checked as the drawer does, or None."""
+    try:
+        dataset = next(d for d in loading.session_datasets(g.db, row["id"]) if d["dataset_id"] == dataset_id)
+        with g.db.cursor() as cur:
+            found = loading.pseudonym_example(cur, g.user, story, dataset)
+    except Exception as exc:  # noqa: BLE001 — the message then says "a hash"
+        recorder._safe_rollback(g.db)
+        _log.warning("could not check how patient numbers were stored: %s", type(exc).__name__)
+        return None
+    return found[1] if found else None
 
 
 @routes.route("/datasets/<int:dataset_id>/identifiers", methods=["GET", "POST"])
@@ -392,7 +437,7 @@ def dataset_identifiers(dataset_id):
             trace.emit("intake.identifiers_reviewed",
                        plain="You reviewed which columns can identify people.",
                        technical={"dataset_id": dataset_id, **counts}, pillar="intake")
-            flash(IDENTIFIERS_NOTED, "info")
+            flash(identifiers_noted(_hash_used(row, story, dataset_id)), "info")
         else:
             flash("You have already confirmed this dataset.", "info")
         return _board()
@@ -416,6 +461,9 @@ def board():
         return redirect(url_for("pipeline_demo_routes.start"))
     row, story, completed = ctx
     _announce_pending_work()
+    if recorder.event_mark():               # something was announced: record it now, so this page shows what it completes
+        recorder.flush_now()
+        completed = completed | recorder.completed_missions(g.db, row["id"])
     state = board_state(story, completed, row["mode"])
     pillars = [p for p in PILLARS if any(a.pillar == p for a in story.acts)]
     pillar = request.args.get("pillar")

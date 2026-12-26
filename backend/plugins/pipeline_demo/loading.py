@@ -21,7 +21,7 @@ __all__ = ["LoadError", "load_sites", "load_site_file", "session_datasets", "hid
            "NotSetUp", "identifiers_already_reviewed", "standardised_versions", "unit_conversion_dataset", "DerivedLookupFailed",
            "demo_dataset_ids", "assert_fair_erased", "fair_scores", "pseudonym_example", "pseudonyms_already_viewed",
            "assert_gdpr_erased", "protected_copies", "reusable_datasets", "link_datasets", "main_sites",
-           "MAX_SETS", "TOO_MANY", "TooManyCopies", "copies_at_cap", "spends_budget", "budget_spent"]
+           "MAX_SETS", "TOO_MANY", "TOO_MANY_CONTINUE", "continuable", "in_session_lineage", "TooManyCopies", "copies_at_cap", "spends_budget", "budget_spent"]
 
 _log = logging.getLogger(__name__)
 _MARKER = "_fd.pipeline_demo_datasets"
@@ -40,19 +40,39 @@ NOT_SET_UP = "Demo data loading is not set up on this database yet; ask an admin
 
 
 MAX_SETS = 4                             # copies of one site's sample data a user may keep
-TOO_MANY = (f"You already have {MAX_SETS} copies of this sample data, so no new one is made. Choose \"Continue with my "
-            "data\", or use \"Delete my demo history and demo data\" to start over.")
+TOO_MANY = (f"You already have {MAX_SETS} copies of this sample data, so no new one is made. Delete my demo history to "
+            "make room (the link on the track menu).")
+TOO_MANY_CONTINUE = f"{TOO_MANY} Or choose \"Continue with my data\"."     # only where the card has that button
 
 
 class TooManyCopies(LoadError):
     """The user has as many copies of the sample data as they may keep."""
 
 
-def _refuse_extra_copy(cur, owner_id, story, sites):
-    """Under an owner-keyed lock (held until commit), so two requests cannot both pass the count."""
+def _link_newest(db, cur, session_id, owner_id, story, site) -> None:
+    """At the cap a held-back site is not copied again: the user's newest copy of it (with privacy budget left, if any
+    has) joins this session."""
+    cur.execute(
+        f"SELECT d.site, d.role, d.dataset_id, d.table_name FROM {_MARKER} d "
+        "JOIN _fd.pipeline_demo_sessions s ON s.id = d.session_id "
+        "WHERE d.owner_id = %s AND s.story_slug = ANY(%s) AND d.site = %s ORDER BY d.dataset_id DESC",
+        (owner_id, _world_slugs(story), site),
+    )
+    rows = [dict(site=r[0], role=r[1], dataset_id=r[2], table_name=r[3]) for r in cur.fetchall()]
+    pick = next((m for m in rows if not budget_spent(db, owner_id, [m])), rows[0])
+    _link(cur, session_id, owner_id, pick)
+
+
+def _capped(db, cur, session_id, owner_id, story, site) -> bool:
+    """Under an owner-keyed lock (held until commit), so two requests cannot both pass the count. At the cap: True when
+    an earlier copy was linked instead (a held-back site), else TooManyCopies."""
     cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_copies:{owner_id}",))
-    if copies_at_cap(cur, owner_id, story, sites):
+    if not copies_at_cap(cur, owner_id, story, [site.name]):
+        return False
+    if site.role != "held_back":
         raise TooManyCopies(TOO_MANY)
+    _link_newest(db, cur, session_id, owner_id, story, site.name)
+    return True
 
 
 def _exists(cur, name) -> bool:
@@ -146,7 +166,8 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
     """Load the story's sites with a role in ``roles`` that this session has not loaded yet.
 
     One transaction (committed at the end), serialised per session so a double click cannot
-    load twice. Returns ``[(site, CreatedDataset)]`` for what was loaded.
+    load twice. Returns ``[(site, CreatedDataset)]`` for what was loaded; None instead of a dataset for an earlier copy
+    that was linked because of the cap.
     """
     files = [(s, p) for s, p in _files(story) if s.role in roles]
     done = []
@@ -156,11 +177,12 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
                 raise NotSetUp(NOT_SET_UP)
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pd_load:{session_id}",))
             have = _have(cur, session_id)
-            new = [site.name for site, _ in files if site.name not in have]
-            if new:
-                _refuse_extra_copy(cur, owner_id, story, new)
             for site, path in files:
-                if site.name not in have:
+                if site.name in have:
+                    continue
+                if _capped(db, cur, session_id, owner_id, story, site):
+                    done.append((site, None))
+                else:
                     done.append((site, _load_one(cur, session_id, owner_id, story, site, path)))
         db.commit()
     except Exception:
@@ -170,8 +192,9 @@ def load_sites(db, session_id, owner_id, story, roles) -> list:
 
 
 @_failed_load_records_nothing
-def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
-    """Load one site from its example file; False when this session already has it."""
+def load_site_file(db, session_id, owner_id, story, site, path):
+    """Load one site from its example file; False when this session already has it, "linked" when an earlier copy was
+    linked because of the cap."""
     try:
         with db.cursor() as cur:
             if not _marker_exists(cur):
@@ -180,13 +203,16 @@ def load_site_file(db, session_id, owner_id, story, site, path) -> bool:
             if site.name in _have(cur, session_id):
                 db.commit()
                 return False
-            _refuse_extra_copy(cur, owner_id, story, [site.name])
-            _load_one(cur, session_id, owner_id, story, site, path)
+            if _capped(db, cur, session_id, owner_id, story, site):
+                done = "linked"
+            else:
+                _load_one(cur, session_id, owner_id, story, site, path)
+                done = True
         db.commit()
     except Exception:
         recorder._safe_rollback(db)
         raise
-    return True
+    return done
 
 
 def session_datasets(db, session_id) -> list:
@@ -441,12 +467,12 @@ def _world_slugs(story) -> list:
     return [story.world, *(world.tracks if world else ())]
 
 
-def reusable_datasets(db, owner_id, story) -> dict:
+def reusable_datasets(db, owner_id, story, usable=None) -> dict:
     """The user's datasets of this story's world from earlier sessions that a track can continue with.
 
     ``{"loaded": rows}`` when every starting site is there as loaded, never standardised, and ``{"standardised": rows}``
     when every one has a standardised copy; per site the newest dataset that qualifies. A missing key: that state is not
-    available.
+    available. ``usable(row)`` narrows what qualifies.
     """
     sites = main_sites(story)
     with db.cursor() as cur:
@@ -464,10 +490,37 @@ def reusable_datasets(db, owner_id, story) -> dict:
             (owner_id,))}
     out = {}
     for state, ok in (("loaded", lambda m: m["dataset_id"] not in copied), ("standardised", lambda m: m["dataset_id"] in copied)):
-        found = [next((m for m in markers if m["site"] == site and ok(m)), None) for site in sites]
+        found = [next((m for m in markers if m["site"] == site and ok(m) and (usable is None or usable(m))), None)
+                 for site in sites]
         if sites and all(found):
             out[state] = found
     return out
+
+
+def continuable(db, owner_id, story, found=None):
+    """``(rows, spent)``: the datasets "Continue with my data" would link to this track, or None; ``spent`` when there are
+    earlier datasets but none has the privacy budget for a training run. ``found``: ``reusable_datasets`` if already read."""
+    found = reusable_datasets(db, owner_id, story) if found is None else found
+    rows = found.get(story.starts_from)
+    if not rows or not spends_budget(story) or not budget_spent(db, owner_id, rows):
+        return rows, False
+    rows = reusable_datasets(db, owner_id, story,     # per site the newest one that still has enough
+                             usable=lambda m: not budget_spent(db, owner_id, [m])).get(story.starts_from)
+    return rows, rows is None
+
+
+def in_session_lineage(cur, session_id, owner_id, dataset_id) -> bool:
+    """Is this dataset, or the one it was derived from, part of the user's demo session?"""
+    start = "SELECT CAST(%s AS bigint)"
+    if _exists(cur, _VERSIONS):
+        start += (" UNION SELECT v.source_dataset_id FROM _fd.dataset_versions v "
+                  "JOIN chain ON v.dataset_id = chain.id")
+    cur.execute(
+        f"WITH RECURSIVE chain(id) AS ({start}) SELECT 1 FROM {_MARKER} d JOIN chain ON chain.id = d.dataset_id "
+        "WHERE d.session_id = %s AND d.owner_id = %s LIMIT 1",
+        (dataset_id, session_id, owner_id),
+    )
+    return cur.fetchone() is not None
 
 
 def copies_at_cap(cur, owner_id, story, sites) -> bool:
@@ -504,9 +557,13 @@ def link_datasets(db, session_id, owner_id, rows) -> None:
     """Mark existing demo datasets of the user as part of this session too. Nothing is copied."""
     with db.cursor() as cur:
         for r in rows:
-            cur.execute(
-                f"INSERT INTO {_MARKER} (session_id, dataset_id, table_name, site, role, owner_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-                (session_id, r["dataset_id"], r["table_name"], r["site"], r["role"], owner_id),
-            )
+            _link(cur, session_id, owner_id, r)
     db.commit()
+
+
+def _link(cur, session_id, owner_id, row) -> None:
+    cur.execute(
+        f"INSERT INTO {_MARKER} (session_id, dataset_id, table_name, site, role, owner_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (session_id, row["dataset_id"], row["table_name"], row["site"], row["role"], owner_id),
+    )
