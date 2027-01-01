@@ -543,11 +543,21 @@ def spends_budget(story) -> bool:
 def budget_spent(db, owner_id, rows) -> bool:
     """Has any of these datasets' chains less privacy budget left than one default training run needs? A chain without a
     budget is not spent (it can still be given one). True when it cannot be read: fresh data always works."""
+    undone = False
     try:
         with db.cursor() as cur:
-            left = [kfl.remaining(cur, [r["dataset_id"]], owner_id) for r in rows]
+            # a savepoint: a caller may hold the copy lock and have loaded sites in this transaction
+            cur.execute("SAVEPOINT demo_budget")
+            try:
+                left = [kfl.remaining(cur, [r["dataset_id"]], owner_id) for r in rows]
+            except Exception:
+                cur.execute("ROLLBACK TO SAVEPOINT demo_budget")
+                undone = True
+                raise
+            cur.execute("RELEASE SAVEPOINT demo_budget")
     except Exception:  # noqa: BLE001
-        recorder._safe_rollback(db)
+        if not undone:                       # the transaction was already broken: nothing in it can be kept
+            recorder._safe_rollback(db)
         _log.warning("could not read the privacy budgets of earlier demo data", exc_info=True)
         return True
     return any(x is not None and x + 1e-9 < kfl.DEFAULT_RUN_EPSILON for x in left)

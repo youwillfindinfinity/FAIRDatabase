@@ -461,6 +461,22 @@ def test_at_the_cap_adding_a_site_links_the_newest_usable_copy(monkeypatch, tmp_
     assert got == [(linked, "held_back")]
 
 
+def test_an_unreadable_budget_keeps_the_lock_and_what_the_load_already_wrote(monkeypatch, tmp_path):
+    monkeypatch.setattr(generate, "DATASETS_DIR", tmp_path)
+    generate._verified.clear()
+    db = Lite()
+    _four_sets(db)
+
+    def boom(*a):
+        raise RuntimeError("x")
+    monkeypatch.setattr(loading.kfl, "remaining", boom)
+    monkeypatch.setattr(recorder, "_safe_rollback", lambda db_: pytest.fail("the whole transaction was rolled back"))
+    done = loading.load_sites(db, 9, USER, load_stories()["pfas-fl"], ("held_back",))
+    assert [(site.name, made) for site, made in done] == [(NORTHGATE, None)]
+    got = db.db.execute("SELECT dataset_id FROM _fd.pipeline_demo_datasets WHERE session_id = 9").fetchall()
+    assert got == [(53,)]
+
+
 def test_at_the_cap_the_main_sites_are_still_refused_without_naming_continue(monkeypatch, tmp_path):
     monkeypatch.setattr(generate, "DATASETS_DIR", tmp_path)
     generate._verified.clear()
