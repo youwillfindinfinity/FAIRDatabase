@@ -25,7 +25,7 @@ from kernel.auth import login_required
 from kernel.limits import limiter, user_key
 from kernel.trace import PILLARS
 
-from . import loading, prepare as prepare_data, recorder
+from . import loading, prepare as prepare_data, recorder, study
 from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
 from .prepare import BUDGET_SPENT
@@ -56,6 +56,7 @@ routes = Blueprint("pipeline_demo_routes", __name__, cli_group=None)
 
 trace.add_listener(recorder.on_trace)
 guests.on_purge(recorder.purge_guest_owner)
+overlays.register("pipeline_demo/_study.html", study.recorder_visible)      # first: it listens to what the overlay reports
 overlays.register("pipeline_demo/_overlay.html", recorder.overlay_visible)
 routes.after_app_request(recorder.flush_events)
 kernel_datasets.register_hidden_tables(loading.hidden_provider)
@@ -111,7 +112,10 @@ def _demo_session_open():
 
 @routes.app_context_processor
 def _demo_template_context():
-    return {"demo_session_open": _demo_session_open}
+    ctx = {"demo_session_open": _demo_session_open, "study_open": study.enabled()}
+    if study.recorder_visible():
+        ctx.update(study_token=study.token(), study_page_label=study.page_label(), study_max_rows=study.MAX_ROWS)
+    return ctx
 
 
 kernel_cards.register("pipeline_demo/_dashboard_card.html", lambda: bool(session.get("user")))
@@ -638,6 +642,44 @@ def api_events():
         return jsonify({"events": recorder.events_latest(g.db, row["id"], latest)})
     after = request.args.get("after", default=0, type=int)
     return jsonify({"events": recorder.events_after(g.db, row["id"], after)})
+
+
+@routes.get("/study")
+@login_required(*DEMO_ROLES)
+def study_page():
+    """Agree to the usage recording, look at it, and share, download or delete it."""
+    if not study.enabled():
+        abort(404)
+    return render_template("pipeline_demo/study.html", version=study.version(), demo_version=study.demo_version(),
+                           columns=study.COLUMNS, info=study.INFO, user_email=session.get("email", ""))
+
+
+@routes.post("/study/share")
+@login_required(*DEMO_ROLES)
+@limiter.limit("6 per minute", key_func=user_key)
+def study_share():
+    """Store a recording its owner decided to share. Nothing about the account is stored or logged with it."""
+    if not study.enabled():
+        abort(404)
+    if (request.content_length or 0) > study.MAX_BYTES:
+        return jsonify({"error": "This recording is too large to share here. You can download the file instead."}), 413
+    try:
+        return jsonify({"shared": study.save(study.check(request.get_json(silent=True)))})
+    except study.StudyError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@routes.cli.command("demo-study-collect")
+@click.option("--out", required=True, help="Folder for events.csv, missions.csv and recordings.csv.")
+@click.option("--internal", is_flag=True, help="Also include files without permission to publish.")
+def demo_study_collect_command(out, internal):
+    """Merge the shared usage files for the analysis, without the participants' codes."""
+    folder = study.folder()
+    if folder is None or not folder.is_dir():
+        raise click.ClickException("FAIRDB_STUDY_DIR is not set or does not exist.")
+    counts = study.collect(folder, out, publishable_only=not internal)
+    click.echo(f"{counts['recordings']} recording(s) written to {out}. Left out: {counts['not_for_publication']} without "
+               f"permission to publish, {counts['unreadable']} unreadable.")
 
 
 @routes.cli.command("demo-datasets")

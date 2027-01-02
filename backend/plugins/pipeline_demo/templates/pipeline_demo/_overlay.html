@@ -180,8 +180,14 @@
     hints = (cur.hints || []).slice();
   }
 
+  // Other scripts on the page (the optional study recording) can follow along; nothing depends on it.
+  function tell(name, detail) {
+    if (typeof CustomEvent === "function" && document.dispatchEvent) document.dispatchEvent(new CustomEvent(name, { detail: detail }));
+  }
+
   function applyState(s) {
     badReplies = 0; stateDelay = STATE_MS; loaded = true;
+    tell("pd:state", s);
     if (!s.active) { deactivate(); return; }
     activate();
     checkToast(s);
@@ -256,6 +262,7 @@
     if (!hints.length) { text("pd-hint", "No hints for this mission."); return; }
     var i = Math.min(hintIndex, hints.length - 1);
     text("pd-hint", "Hint " + (i + 1) + " of " + hints.length + ": " + hints[i]);
+    tell("pd:hint", i + 1);
     hintIndex = Math.min(hintIndex + 1, hints.length - 1);
   });
   // Opening the drawer once per page asks the server to record one patient number before and after pseudonymisation

@@ -48,6 +48,26 @@ requirements.txt           PyYAML
 tests/                     pytest, runs in the main suite
 ```
 
+## Usage recording for a study (off by default)
+
+Set `FAIRDB_STUDY_DIR` to switch it on (in Docker, also mount that folder, or the files are lost with the container). On
+`/demo/study` a participant reads what is recorded, agrees, and starts. The recording stays in their own browser
+(`localStorage`) until they stop, look at the whole file, and choose to share, download or delete it. Only sharing sends
+anything: the server checks every cell against fixed lists (`study.py`) and writes `usage_<code>.csv`. The participant
+keeps the code and can use it to ask for deletion.
+
+| Recorded | Never recorded |
+|---|---|
+| page (route without ids), clicks on our own labelled controls, kind of field changed, hint number, messages and errors (no text), missions finished, seconds since the start | typed text, chosen values, data, column names, dataset ids, account, network address, clock time, mouse position |
+
+The columns are `second,page,action,item,mission,value`. `flask demo-study-collect --out <folder>` merges the shared
+files into `events.csv`, `missions.csv` (visible time, clicks, hints, messages, errors, completed) and `recordings.csv`,
+with the codes replaced by R001, R002, … in random order. Files without permission to publish are left out unless
+`--internal` is given. Run it with the same version of the demo that recorded the files. Visible time is time with the
+page in view, not attention. `mission` is the current main mission; work on a side mission counts there too.
+
+A web server in front may still log that `/demo/study/share` was called, with an address and a time: switch that off.
+
 ## Python dependencies
 
 `requirements.txt` lists PyYAML (story files are YAML). `plugin.py` declares

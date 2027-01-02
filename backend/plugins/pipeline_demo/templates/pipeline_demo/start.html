@@ -24,6 +24,9 @@
     {% endif %}
   {% endif %}
 
+  {% if logged_in and study_open %}
+    <p style="background:#fff;color:#111;border:1px solid #6b7280;border-radius:8px;padding:10px 12px;max-width:860px">Want to help the study? You can <a href="{{ url_for('pipeline_demo_routes.study_page') }}" style="color:#0b5cad">record how you use the demo, or finish your recording</a>. It is voluntary and off unless you agree.</p>
+  {% endif %}
   {% if logged_in and active_session %}
     <p><a href="{{ url_for('pipeline_demo_routes.board') }}">Continue your current story →</a></p>
   {% endif %}

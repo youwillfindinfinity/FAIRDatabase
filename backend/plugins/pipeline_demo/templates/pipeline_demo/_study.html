@@ -1,0 +1,91 @@
+{# Usage recording for the study (study.py). Does nothing until the participant agreed on /demo/study. Everything stays in
+   this browser until they press Share. Records our own labels only: never text, values, names, ids or positions. #}
+<div id="pd-study-bar" hidden style="position:fixed;top:8px;right:12px;z-index:1045;background:#fff;color:#111;border:2px solid #b3261e;border-radius:8px;padding:4px 10px;font-size:.85rem">
+  <span aria-hidden="true" style="color:#b3261e">●</span> Recording for the study ·
+  <a href="{{ url_for('pipeline_demo_routes.study_page') }}" style="color:#0b5cad">Stop or finish</a>
+</div>
+<script>
+(function () {
+  var KEY = "pd-study", TOKEN = {{ study_token|tojson }}, PAGE = {{ study_page_label|tojson }}, MAX = {{ study_max_rows }};
+  var rec = null;
+  function load() {
+    try { rec = JSON.parse(localStorage.getItem(KEY)); } catch (e) { rec = null; }
+    if (rec && rec.token !== TOKEN) { wipe(); }                 // another login: never continue someone else's recording
+    return rec;
+  }
+  function wipe() { rec = null; try { localStorage.removeItem(KEY); } catch (e) {} }
+  function store() { try { localStorage.setItem(KEY, JSON.stringify(rec)); return true; } catch (e) { return false; } }
+  function bar() { var b = document.getElementById("pd-study-bar"); if (b) b.hidden = !(rec && !rec.stopped); }
+  function add(action, item, value) {
+    load();                                                     // another tab may have written in between
+    if (!rec || rec.stopped || (rec.rows.length >= MAX - 1 && action !== "stop")) return;
+    var last = rec.rows.length ? rec.rows[rec.rows.length - 1][0] : 0;
+    var second = Math.min(86400, Math.max(last, Math.round((Date.now() - rec.began) / 1000)));
+    rec.rows.push([second, PAGE, action, item || "", rec.mission || "", value || ""]);
+    store();
+  }
+  function label(node) {
+    for (var n = node; n && n.getAttribute; n = n.parentNode) {
+      var g = n.getAttribute("data-guide");
+      if (g && /^[a-z]+(-[a-z]+){0,6}$/.test(g)) return g;
+      if (n.id && /^(pd|ft)(-[a-z]+){1,6}$/.test(n.id)) return n.id;
+    }
+    return "";
+  }
+  function control(node) {
+    for (var n = node; n && n.tagName; n = n.parentNode) {
+      if (n.tagName === "A") return "link";
+      if (n.tagName === "BUTTON" || n.tagName === "SUMMARY" || (n.tagName === "INPUT" && /^(submit|button)$/.test(n.type))) return "button";
+    }
+    return "other";
+  }
+  function kind(n) {
+    if (n.tagName === "SELECT" || n.type === "radio") return "choice";
+    return { checkbox: "checkbox", range: "slider", file: "file" }[n.type] || "text";
+  }
+  window.pdStudy = {
+    get: load, wipe: function () { wipe(); bar(); }, add: add,
+    begin: function (people, consent, demo) {
+      var abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", raw = new Uint8Array(8), code = "";
+      crypto.getRandomValues(raw);
+      for (var i = 0; i < 8; i++) code += abc[raw[i] % 32];
+      rec = { token: TOKEN, began: Date.now(), code: code, people: people, consent: consent, demo: demo,
+              mission: "", track: "", done: null, stopped: false, rows: [] };
+      if (!store()) { rec = null; return false; }
+      add("start"); bar(); return true;
+    },
+    stop: function (why) { add("stop", "", why); load(); if (rec) { rec.stopped = true; store(); } bar(); },
+    info: function (publish) {
+      return { recording: rec.code, consent_version: rec.consent, demo_version: rec.demo, people: rec.people, publish: publish };
+    }
+  };
+  load(); bar();
+  var arrows = "unknown";
+  try { arrows = { "1": "on", "0": "off" }[sessionStorage.getItem("pd-guide-on")] || "unknown"; } catch (e) {}
+  add("page", "", "arrows " + arrows);
+  document.addEventListener("click", function (e) { if (e.target && !e.target.closest("#pd-study-bar")) add("click", label(e.target), control(e.target)); }, true);
+  document.addEventListener("change", function (e) { if (e.target && e.target.tagName) add("change", label(e.target), kind(e.target)); }, true);
+  document.addEventListener("visibilitychange", function () { add(document.hidden ? "hidden" : "visible"); });
+  document.addEventListener("pd:hint", function (e) { add("hint", "", String(e.detail)); });
+  document.addEventListener("pd:state", function (e) {
+    load();
+    if (!rec || rec.stopped || !e.detail || !e.detail.active) return;
+    var s = e.detail, track = (s.story && s.story.slug) || "", now = s.completed || [];
+    if (track !== rec.track) { rec.track = track; rec.done = now; rec.mission = (s.current && s.current.slug) || ""; store(); add("track", "", track); return; }
+    var fresh = now.filter(function (m) { return (rec.done || []).indexOf(m) === -1; });
+    fresh.forEach(function (m) { add("mission_done", "", m); });
+    load();
+    if (!rec) return;
+    rec.done = now; rec.mission = (s.current && s.current.slug) || ""; store();
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[role=alert]").forEach(function (n) { if (!n.hidden && n.textContent.trim()) add("message", label(n)); });
+  });
+  if (window.fetch) {
+    var plain = window.fetch;
+    window.fetch = function () {
+      return plain.apply(this, arguments).then(function (r) { if (r.status >= 400 && r.status < 600) add("error", "", String(r.status)); return r; });
+    };
+  }
+})();
+</script>

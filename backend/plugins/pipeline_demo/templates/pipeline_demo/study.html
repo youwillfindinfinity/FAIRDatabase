@@ -1,0 +1,108 @@
+{% extends "dashboard/layout.html" %}
+{% block title %}Pipeline demo · Study{% endblock %}
+{% block content %}
+<style>
+  .st { background:#fff; color:#111; border:1px solid #6b7280; border-radius:8px; padding:14px 16px; max-width:860px; margin-bottom:14px; }
+  .st h1 { font-size:1.4rem; } .st h2 { font-size:1.1rem; } .st label { display:block; margin:6px 0; font-weight:400; }
+  .st table { width:100%; border-collapse:collapse; font-size:.85rem; } .st td, .st th { border:1px solid #d0d7de; padding:3px 6px; text-align:left; }
+  .st-scroll { max-height:320px; overflow:auto; }
+</style>
+<p><a href="{{ url_for('pipeline_demo_routes.stories') }}">← All tracks</a></p>
+<noscript><div class="st">Recording needs JavaScript. You can do the demo without it.</div></noscript>
+
+<section class="st" id="st-ask" hidden>
+  <h1>Help the study: record how you use the demo</h1>
+  <p>This is voluntary. The demo works the same if you say no.</p>
+  <ul>
+    <li><strong>Recorded:</strong> the pages you open, the buttons and links you click, which kind of field you change, hints, messages and errors, the missions you finish, and when this happens, in seconds from the start.</li>
+    <li><strong>Not recorded:</strong> what you type or choose, the data, your name, your account, your network address, the time of day, and mouse movements.</li>
+    <li><strong>It stays in this browser.</strong> At the end you see the file. Only then do you decide whether to share it.</li>
+  </ul>
+  <p>Read the information letter first (version {{ version }}). The workshop team can give you a copy.</p>
+  <label><input type="checkbox" class="st-need"> I have read the information letter and could ask questions.</label>
+  <label><input type="checkbox" class="st-need"> I am 18 or older, and I have not worked on FAIRDatabase or this demo.</label>
+  <label><input type="checkbox" class="st-need"> Everyone using this device agrees to the recording.</label>
+  <label>People using this device
+    <select id="st-people"><option value="">Choose…</option><option>1</option><option>2</option><option>3+</option></select></label>
+  <p><button type="button" class="btn btn-primary-custom" id="st-begin" disabled>Agree and start recording</button>
+     <a class="btn btn-secondary-custom" href="{{ url_for('pipeline_demo_routes.stories') }}">Continue without recording</a></p>
+</section>
+
+<section class="st" id="st-on" hidden>
+  <h1>Your recording is running</h1>
+  <p>If someone joins you who does not agree, delete the recording.</p>
+  <p><label>Why are you stopping? (optional)
+    <select id="st-why"><option value="not_said">I would rather not say</option><option value="done">I did what I wanted to do</option><option value="time_up">The time was up</option><option value="stuck">I got stuck</option><option value="lost_interest">I lost interest</option><option value="other">Another reason</option></select></label></p>
+  <p><button type="button" class="btn btn-primary-custom" id="st-stop">Stop and show my file</button>
+     <a class="btn btn-secondary-custom" href="{{ url_for('pipeline_demo_routes.stories') }}">Go on with the demo</a>
+     <button type="button" class="btn btn-secondary-custom st-wipe">Delete the recording</button></p>
+</section>
+
+<section class="st" id="st-file" hidden>
+  <h1>Your file</h1>
+  <p>This is everything that was recorded: <strong id="st-count"></strong>. Nothing has been sent yet.</p>
+  <div class="st-scroll"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody id="st-rows"></tbody></table></div>
+  <h2 class="mt-3">Do you want to share it with the research team?</h2>
+  <label><input type="checkbox" id="st-publish"> The team may also use it in group results in scientific publications.</label>
+  <p><button type="button" class="btn btn-primary-custom" id="st-share">Share my file</button>
+     <button type="button" class="btn btn-secondary-custom" id="st-download">Download my file</button>
+     <button type="button" class="btn btn-secondary-custom st-wipe">Delete it, do not share</button></p>
+</section>
+<p class="st" id="st-note" role="status" aria-live="polite" hidden></p>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var S = window.pdStudy, COLUMNS = {{ columns|tojson }}, INFO = {{ info|tojson }};
+  function el(id) { return document.getElementById(id); }
+  function note(t) { el("st-note").textContent = t; el("st-note").hidden = !t; }
+  function rows(publish) {
+    var info = S.info(publish);
+    return INFO.map(function (k) { return ["", "", "info", k.replace("_", "-"), "", info[k]]; }).concat(S.get().rows);
+  }
+  function publish() { return el("st-publish").checked ? "yes" : "no"; }
+  function show() {
+    var r = S.get();
+    el("st-ask").hidden = !!r; el("st-on").hidden = !r || r.stopped; el("st-file").hidden = !r || !r.stopped;
+    if (!r || !r.stopped) return;
+    el("st-count").textContent = r.rows.length + " lines";
+    var body = el("st-rows"); body.textContent = "";
+    rows(publish()).forEach(function (row) {
+      var tr = document.createElement("tr");
+      row.forEach(function (v) { var td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+      body.appendChild(tr);
+    });
+  }
+  function ready() {
+    var all = Array.prototype.every.call(document.querySelectorAll(".st-need"), function (c) { return c.checked; });
+    el("st-begin").disabled = !(all && el("st-people").value);
+  }
+  document.querySelectorAll(".st-need, #st-people").forEach(function (n) { n.addEventListener("change", ready); });
+  el("st-begin").addEventListener("click", function () {
+    if (S.begin(el("st-people").value, {{ version|tojson }}, {{ demo_version|tojson }})) { note("Recording has started. Choose a track and come back here when you are done."); show(); }
+    else note("This browser does not allow storing the recording, so nothing is recorded.");
+  });
+  el("st-stop").addEventListener("click", function () { S.stop(el("st-why").value); note(""); show(); });
+  el("st-publish").addEventListener("change", show);
+  document.querySelectorAll(".st-wipe").forEach(function (b) { b.addEventListener("click", function () { S.wipe(); show(); note("The recording is deleted. Nothing was shared."); }); });
+  el("st-download").addEventListener("click", function () {
+    var text = [COLUMNS].concat(rows(publish())).map(function (r) { return r.join(","); }).join("\n") + "\n";
+    var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+    a.download = "usage_" + S.get().code + ".csv"; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+  el("st-share").addEventListener("click", function () {
+    var b = el("st-share"), code = S.get().code; b.disabled = true;
+    fetch({{ url_for('pipeline_demo_routes.study_share')|tojson }}, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ info: S.info(publish()), rows: S.get().rows }) })
+      .then(function (r) { return r.json().then(function (d) { return [r.ok, d]; }); })
+      .then(function (x) {
+        b.disabled = false;
+        if (!x[0]) { note(x[1].error || "Sharing did not work. You can download the file instead."); return; }
+        S.wipe(); show(); el("st-ask").hidden = true;
+        note("Thank you. Your file is shared. Keep this code if you may want it deleted later: " + code);
+      })
+      .catch(function () { b.disabled = false; note("Sharing did not work. You can download the file and give it to the workshop team."); });
+  });
+  show();
+});
+</script>
+{% endblock %}
