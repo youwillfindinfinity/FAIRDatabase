@@ -245,7 +245,7 @@ def collect(source, out, publishable_only=True) -> Counter:
     The codes are replaced by R001, R002, … in random order; ``keys.csv`` says which is which, to link questionnaires
     (a person's key is the code plus ``-1``, ``-2``, …). Keep that file apart and destroy it after linking. Files without
     permission to publish are left out unless asked for. Returns counts; unreadable files are counted, not used."""
-    counts, found = Counter(), []
+    counts, found, withheld = Counter(), [], []
     for path in sorted(Path(source).glob("usage_*.csv")):
         try:
             rec = _read(path)
@@ -254,6 +254,7 @@ def collect(source, out, publishable_only=True) -> Counter:
             continue
         if publishable_only and rec["info"]["publish"] != "yes":
             counts["not_for_publication"] += 1
+            withheld.append(rec["info"]["recording"])
             continue
         found.append(rec)
     random.SystemRandom().shuffle(found)
@@ -278,5 +279,6 @@ def collect(source, out, publishable_only=True) -> Counter:
             stop = next((r[5] for r in reversed(rows) if r[2] == "stop"), "not_said")
             wr.writerow((rid, rec["info"]["people"], rec["info"]["consent_version"], rec["info"]["demo_version"],
                          rec["info"]["publish"], rows[-1][0], stop))
+        wk.writerows(("withheld", code) for code in sorted(withheld))      # only so that their keys are not taken for typing errors
     counts["recordings"] = len(found)
     return counts

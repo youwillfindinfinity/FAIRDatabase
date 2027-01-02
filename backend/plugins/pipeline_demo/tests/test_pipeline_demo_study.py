@@ -156,6 +156,7 @@ def test_collect_drops_the_codes_and_what_may_not_be_published(on, tmp_path):
     text = "".join((tmp_path / "out" / n).read_text() for n in ("events.csv", "missions.csv", "recordings.csv"))
     assert "AAAA" not in text and "BBBB" not in text and "CCCC" not in text and "R001" in text and "R002" in text
     linked = dict(csv.reader((tmp_path / "out" / "keys.csv").read_text().splitlines()[1:]))
+    assert linked.pop("withheld") == "BBBB3333"
     assert set(linked) == {"R001", "R002"} and set(linked.values()) == {"AAAA2222", "CCCC4444"}
     assert everything["recordings"] == 3
 

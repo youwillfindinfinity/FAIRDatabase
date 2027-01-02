@@ -70,6 +70,19 @@ apart and destroy it after linking. Files without permission to publish are left
 `--internal` is given. Run it with the same version of the demo that recorded the files. Visible time is time with the
 page in view, not attention. `mission` is the current main mission; work on a side mission counts there too.
 
+`flask demo-study-link --questionnaires answers.csv --collected <folder> --out <folder2>` links questionnaires to
+recordings by key (`study_link.py`). Get the empty questionnaire file with `--template answers.csv`. It writes:
+
+| File | Holds |
+|---|---|
+| `linked.csv` | one line per linked person: SUS and UEQ-S scores, ratings, and the totals of their recording |
+| `questionnaires.csv` | every usable form, linked or not: use this for the main results |
+| `open_answers.csv` | the open answers, and whether they may be quoted |
+| `problems.csv` | the row numbers of keys that do not fit, with the reason; check them against the original form |
+
+A key is linked only when it fits exactly; a key used twice links nobody. Both the form and the recording need permission
+to publish, unless both commands get `--internal`. Clicks are one person's own only where `people` is 1.
+
 **People may bring their own data.** The recording must never contain any of it. Labels are accepted only when they stand
 in our own templates, and a test fails when a template builds a `data-guide` or `pd-`/`ft-` label from data.
 

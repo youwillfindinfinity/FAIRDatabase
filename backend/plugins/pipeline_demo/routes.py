@@ -25,7 +25,7 @@ from kernel.auth import login_required
 from kernel.limits import limiter, user_key
 from kernel.trace import PILLARS
 
-from . import loading, prepare as prepare_data, recorder, study
+from . import loading, prepare as prepare_data, recorder, study, study_link
 from .datasets import generate as datasets_generate
 from .mode import demo_mode, guest_accounts_enabled
 from .prepare import BUDGET_SPENT
@@ -681,6 +681,30 @@ def demo_study_collect_command(out, internal):
     counts = study.collect(folder, out, publishable_only=not internal)
     click.echo(f"{counts['recordings']} recording(s) written to {out}. Left out: {counts['not_for_publication']} without "
                f"permission to publish, {counts['unreadable']} unreadable. keys.csv links them to the questionnaires: keep it apart.")
+
+
+@routes.cli.command("demo-study-link")
+@click.option("--questionnaires", type=click.Path(), help="CSV of the questionnaires, with the columns of the template.")
+@click.option("--collected", type=click.Path(), help="Folder written by demo-study-collect.")
+@click.option("--out", type=click.Path(), help="Folder for the linked tables.")
+@click.option("--internal", is_flag=True, help="Also include forms without permission to publish.")
+@click.option("--template", type=click.Path(), help="Only write an empty questionnaire file with the right columns.")
+def demo_study_link_command(questionnaires, collected, out, internal, template):
+    """Link questionnaires to recordings by the key people wrote down; keys that do not fit are listed, never guessed."""
+    try:
+        if template:
+            study_link.write_template(template)
+            click.echo(f"Empty questionnaire file written to {template}.")
+            return
+        if not (questionnaires and collected and out):
+            raise click.UsageError("Give --questionnaires, --collected and --out, or --template.")
+        c = study_link.link(questionnaires, collected, out, publishable_only=not internal)
+    except (study_link.LinkError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"{c['forms']} form(s): {c['linked']} linked ({c['linked_alone']} worked alone), {c['no_key']} without a key, "
+               f"{c['problems']} key(s) to check in problems.csv, {c['no_consent']} without consent, "
+               f"{c['not_for_publication']} without permission to publish. "
+               f"Recordings without a linked form: {c['recordings_without_questionnaire']}.")
 
 
 @routes.cli.command("demo-datasets")
