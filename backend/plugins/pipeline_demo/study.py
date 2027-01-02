@@ -2,11 +2,15 @@
 
 The recording is made and kept in the participant's own browser. The server sees nothing until the participant has looked
 at the file and pressed "Share"; it then writes one CSV to ``FAIRDB_STUDY_DIR``. That CSV holds no account, session,
-address or clock time, and only names from fixed lists (pages of this app, actions, labels of our own controls): typed
+address, name or clock time, and only names from fixed lists (pages of this app, actions, labels of our own controls): typed
 text, data values, column names and ids are refused here as well as not recorded there.
 
-Off unless ``FAIRDB_STUDY_DIR`` is set. ``FAIRDB_STUDY_VERSION`` is the version of the information letter and consent text;
-it is written into every file.
+People may use their own data while recording, so this must hold whatever they load: a label counts only when it stands
+in our own templates (``known_items``), and no template builds one from data (a test checks that).
+
+Off unless ``FAIRDB_STUDY_VERSION`` or ``FAIRDB_STUDY_DIR`` is set. The version is that of the information letter and
+consent text; it is written into every file. Without a folder (a researcher's own computer) the file can only be
+downloaded.
 """
 from __future__ import annotations
 
@@ -25,8 +29,10 @@ from flask import current_app, has_request_context, request, session
 
 from kernel.env import get as env_get
 
+from .story import load_stories
+
 __all__ = ["COLUMNS", "ACTIONS", "StudyError", "enabled", "version", "folder", "token", "page_label", "recorder_visible", "check",
-           "to_csv", "save", "collect", "summarise"]
+           "to_csv", "save", "collect", "summarise", "can_share", "known_items"]
 
 COLUMNS = ("second", "page", "action", "item", "mission", "value")
 INFO = ("recording", "consent_version", "demo_version", "people", "publish")
@@ -67,8 +73,25 @@ def folder():
     return Path(raw) if raw else None
 
 
-def enabled() -> bool:
+def can_share() -> bool:
     return folder() is not None
+
+
+def enabled() -> bool:
+    return can_share() or bool((env_get("FAIRDB_STUDY_VERSION") or "").strip())
+
+
+def known_items() -> frozenset:
+    """Every label that stands in our own templates, plus the track cards (named after our own story files)."""
+    app = current_app._get_current_object()
+    if "pd_study_items" not in app.extensions:
+        found = set()
+        for name in app.jinja_env.list_templates(filter_func=lambda n: n.endswith(".html")):
+            source = app.jinja_env.loader.get_source(app.jinja_env, name)[0]
+            found.update(re.findall(r'data-guide="([a-z-]+)"', source), re.findall(r'id="((?:pd|ft)-[a-z-]+)"', source))
+        found.update(f"pd-{part}-{slug}" for part in ("world", "track", "title") for slug in load_stories())
+        app.extensions["pd_study_items"] = frozenset(x for x in found if _ITEM.fullmatch(x))
+    return app.extensions["pd_study_items"]
 
 
 def version() -> str:
@@ -115,7 +138,7 @@ def check(payload) -> dict:
         raise bad
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
         raise bad
-    pages = {_label(r.rule) for r in current_app.url_map.iter_rules()}
+    pages, items = {_label(r.rule) for r in current_app.url_map.iter_rules()}, known_items()
     last, out = 0, []
     for row in rows:
         if not isinstance(row, list) or len(row) != len(COLUMNS):
@@ -125,7 +148,7 @@ def check(payload) -> dict:
             raise bad
         if not all(isinstance(v, str) for v in row[1:]) or page not in pages or action not in ACTIONS:
             raise bad
-        if not (_ITEM.fullmatch(item) and len(item) <= 60 and _MISSION.fullmatch(mission)
+        if not ((item == "" or item in items) and _MISSION.fullmatch(mission)
                 and re.fullmatch(ACTIONS[action], value)):
             raise bad
         last = second
@@ -219,8 +242,9 @@ def summarise(rows) -> dict:
 def collect(source, out, publishable_only=True) -> Counter:
     """Merge the shared files into ``events.csv``, ``missions.csv`` and ``recordings.csv`` in ``out``.
 
-    The participants' codes are replaced by R001, R002, … in random order. Files without permission to publish are left
-    out unless asked for. Returns counts; unreadable files are counted, not used."""
+    The codes are replaced by R001, R002, … in random order; ``keys.csv`` says which is which, to link questionnaires
+    (a person's key is the code plus ``-1``, ``-2``, …). Keep that file apart and destroy it after linking. Files without
+    permission to publish are left out unless asked for. Returns counts; unreadable files are counted, not used."""
     counts, found = Counter(), []
     for path in sorted(Path(source).glob("usage_*.csv")):
         try:
@@ -238,13 +262,16 @@ def collect(source, out, publishable_only=True) -> Counter:
     metrics = ("completed", "visible_seconds", "longest_pause", "clicks", "hints", "messages", "errors")
     with open(out / "events.csv", "w", encoding="utf-8", newline="") as ev, \
             open(out / "missions.csv", "w", encoding="utf-8", newline="") as mi, \
-            open(out / "recordings.csv", "w", encoding="utf-8", newline="") as re_:
-        we, wm, wr = (csv.writer(f, lineterminator="\n") for f in (ev, mi, re_))
+            open(out / "recordings.csv", "w", encoding="utf-8", newline="") as re_, \
+            open(out / "keys.csv", "w", encoding="utf-8", newline="") as ke:
+        we, wm, wr, wk = (csv.writer(f, lineterminator="\n") for f in (ev, mi, re_, ke))
+        wk.writerow(("recording", "code"))
         we.writerow(("recording", *COLUMNS))
         wm.writerow(("recording", "mission", *metrics))
         wr.writerow(("recording", "people", "consent_version", "demo_version", "publish", "seconds", "stop"))
         for n, rec in enumerate(found, 1):
             rid, rows = f"R{n:03d}", rec["rows"]
+            wk.writerow((rid, rec["info"]["recording"]))
             we.writerows((rid, *r) for r in rows)
             for slug, m in summarise(rows).items():
                 wm.writerow((rid, slug, *(m[k] for k in metrics)))

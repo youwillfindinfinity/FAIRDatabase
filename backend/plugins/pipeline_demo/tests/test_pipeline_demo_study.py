@@ -35,6 +35,7 @@ def on(client, monkeypatch, tmp_path):  # noqa: F811
 
 def test_everything_is_off_without_a_folder(client, monkeypatch):  # noqa: F811
     monkeypatch.delenv("FAIRDB_STUDY_DIR", raising=False)
+    monkeypatch.delenv("FAIRDB_STUDY_VERSION", raising=False)
     assert client.get("/demo/study").status_code == 404
     assert client.post("/demo/study/share", json=rec()).status_code == 404
     html = client.get("/demo/stories").get_data(as_text=True)
@@ -86,6 +87,47 @@ def test_a_malformed_recording_is_refused(on, payload):
     assert c.post("/demo/study/share", json=payload).status_code == 400 and not list(folder.glob("*"))
 
 
+@pytest.mark.parametrize("item", ["hba-c", "diagnosis", "mother-name", "pd-diagnosis", "pd-track-my-study"])
+def test_a_label_that_is_not_in_our_own_pages_is_refused(on, item):
+    c, folder = on
+    assert c.post("/demo/study/share", json=rec(rows=[[1, "/demo/board", "click", item, "", "button"]])).status_code == 400
+    assert not list(folder.glob("*"))
+    for ours in ("load-data", "pd-hint-btn", "pd-track-pfas-intake"):
+        with c.application.app_context():
+            assert ours in study.known_items()
+
+
+def test_no_template_builds_a_recorded_label_from_data(client):  # noqa: F811
+    """People may use their own data: a label like data-guide="{{ column }}" would put a column name in the recording."""
+    env, built = client.application.jinja_env, set()
+    for name in env.list_templates(filter_func=lambda n: n.endswith(".html")):
+        source = env.loader.get_source(env, name)[0]
+        assert not re.search(r"""data-guide\s*=\s*["']?[^"'>]*\{|["']data-guide["']\s*,""", source), name
+        built |= set(re.findall(r'id="((?:pd|ft)-[^"]*\{[^"]*)"', source))
+    assert built and all(re.fullmatch(r"pd-(world|track|title)-\{\{ (card|world\.run)\.story\.slug \}\}", x) for x in built), built
+
+
+def test_the_promise_about_own_data_is_on_every_screen_of_the_study(on, monkeypatch):
+    c = on[0]
+    page = " ".join(c.get("/demo/study").get_data(as_text=True).split())
+    assert "Your own data is never in the recording" in page and "no file names, no column names, no values and no results" in page
+    assert "none of it is here" in page and "Recording your clicks, never your data" in page
+    assert "The study team does not receive it" in page and "shared server" not in page
+    assert "we do not know which name belongs to a key" in page and "link your answers to your clicks" in page
+    assert "never the data you bring" in c.get("/demo/stories").get_data(as_text=True)
+    monkeypatch.setenv("FAIRDB_DEMO_MODE", "hosted")
+    page = " ".join(c.get("/demo/study").get_data(as_text=True).split())
+    assert "do not upload data about real people" in page and "Where your data is" not in page
+
+
+def test_on_ones_own_computer_the_file_can_only_be_downloaded(client, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("FAIRDB_STUDY_DIR", raising=False)
+    monkeypatch.setenv("FAIRDB_STUDY_VERSION", "0.3")
+    page = client.get("/demo/study").get_data(as_text=True)
+    assert 'id="st-share"' not in page and 'id="st-download"' in page and "not sent from this computer" in page
+    assert client.post("/demo/study/share", json=rec()).status_code == 404
+
+
 def test_page_names_have_no_ids(on):
     app = on[0].application
     with app.test_request_context("/standardise/123/map"):
@@ -113,6 +155,8 @@ def test_collect_drops_the_codes_and_what_may_not_be_published(on, tmp_path):
     assert dict(counts) == {"recordings": 2, "not_for_publication": 1, "unreadable": 1}
     text = "".join((tmp_path / "out" / n).read_text() for n in ("events.csv", "missions.csv", "recordings.csv"))
     assert "AAAA" not in text and "BBBB" not in text and "CCCC" not in text and "R001" in text and "R002" in text
+    linked = dict(csv.reader((tmp_path / "out" / "keys.csv").read_text().splitlines()[1:]))
+    assert set(linked) == {"R001", "R002"} and set(linked.values()) == {"AAAA2222", "CCCC4444"}
     assert everything["recordings"] == 3
 
 
@@ -135,7 +179,7 @@ const run = s => new Function("window", "document", "localStorage", "sessionStor
   window.pdStudy.begin("2", "0.2", "abc");
   now += 4000; on["pd:state"]({ detail: { active: true, story: { slug: "pfas-intake" }, completed: [], current: { slug: "load-data" } } });
   now += 1000; on.click({ target: el("SPAN", { text: "secret" }, el("BUTTON", { "data-guide": "load-data" })) });
-  on.click({ target: el("A", { id: "row-Anna", text: "Anna" }) });
+  on.click({ target: el("A", { id: "pd-Anna", text: "Anna" }) });
   on.change({ target: el("INPUT", { type: "text", value: "Anna Jansen", name: "mother_name" }) });
   on["pd:hint"]({ detail: 2 });
   on.DOMContentLoaded({});
@@ -143,7 +187,7 @@ const run = s => new Function("window", "document", "localStorage", "sessionStor
   now += 5000; on["pd:state"]({ detail: { active: true, story: { slug: "pfas-intake" }, completed: ["load-data"], current: { slug: "find-identifiers" } } });
   document.hidden = true; on.visibilitychange(); document.hidden = false; now += 60000; on.visibilitychange();
   window.pdStudy.stop("time_up"); on.click({ target: el("BUTTON", {}) });
-  const r = window.pdStudy.get(), out = { before, info: window.pdStudy.info("yes"), rows: r.rows, raw: store["pd-study"] };
+  const r = window.pdStudy.get(), out = { before, info: window.pdStudy.info("yes"), rows: r.rows, raw: store["pd-study"], keys: window.pdStudy.keys() };
   run(script.replace("TOKEN = \"tok\"", "TOKEN = \"other\""));       // the next person on this device
   out.next = window.pdStudy.get();
   console.log(JSON.stringify(out));
@@ -163,7 +207,9 @@ def test_the_browser_side_records_labels_only_and_the_server_accepts_it(on, tmp_
     assert run.returncode == 0, run.stderr
     got = json.loads(run.stdout)
     assert got["before"] == 0 and got["next"] is None
-    assert "Anna" not in got["raw"] and "secret" not in got["raw"] and "mother" not in got["raw"] and "row-" not in got["raw"]
+    code = got["info"]["recording"]
+    assert got["keys"] == f"{code}-1, {code}-2"                     # one key per person at the device
+    assert "Anna" not in got["raw"] and "secret" not in got["raw"] and "mother" not in got["raw"] and "pd-Anna" not in got["raw"]
     assert [r[2:] for r in got["rows"]] == [
         ["start", "", "", ""], ["track", "", "load-data", "pfas-intake"], ["click", "load-data", "load-data", "button"],
         ["click", "", "load-data", "link"], ["change", "", "load-data", "text"], ["hint", "", "load-data", "2"],

@@ -50,11 +50,14 @@ tests/                     pytest, runs in the main suite
 
 ## Usage recording for a study (off by default)
 
-Set `FAIRDB_STUDY_DIR` to switch it on (in Docker, also mount that folder, or the files are lost with the container). On
+Set `FAIRDB_STUDY_VERSION` to switch it on with download only (a researcher's own computer), and `FAIRDB_STUDY_DIR` to let
+participants share the file with this server (in Docker, also mount that folder, or the files are lost with the
+container). On
 `/demo/study` a participant reads what is recorded, agrees, and starts. The recording stays in their own browser
 (`localStorage`) until they stop, look at the whole file, and choose to share, download or delete it. Only sharing sends
-anything: the server checks every cell against fixed lists (`study.py`) and writes `usage_<code>.csv`. The participant
-keeps the code and can use it to ask for deletion.
+anything: the server checks every cell against fixed lists (`study.py`) and writes `usage_<code>.csv`. Each
+person gets a random key, the recording's code plus `-1`, `-2`, …, to write on their questionnaire. It links the two and
+lets them ask for deletion. No list connects keys to names, but linked data is coded (pseudonymous), not anonymous.
 
 | Recorded | Never recorded |
 |---|---|
@@ -62,9 +65,13 @@ keeps the code and can use it to ask for deletion.
 
 The columns are `second,page,action,item,mission,value`. `flask demo-study-collect --out <folder>` merges the shared
 files into `events.csv`, `missions.csv` (visible time, clicks, hints, messages, errors, completed) and `recordings.csv`,
-with the codes replaced by R001, R002, … in random order. Files without permission to publish are left out unless
+with the codes replaced by R001, R002, … in random order, and `keys.csv`, which links them to the questionnaires: keep it
+apart and destroy it after linking. Files without permission to publish are left out unless
 `--internal` is given. Run it with the same version of the demo that recorded the files. Visible time is time with the
 page in view, not attention. `mission` is the current main mission; work on a side mission counts there too.
+
+**People may bring their own data.** The recording must never contain any of it. Labels are accepted only when they stand
+in our own templates, and a test fails when a template builds a `data-guide` or `pd-`/`ft-` label from data.
 
 A web server in front may still log that `/demo/study/share` was called, with an address and a time: switch that off.
 

@@ -1,7 +1,7 @@
 {# Usage recording for the study (study.py). Does nothing until the participant agreed on /demo/study. Everything stays in
    this browser until they press Share. Records our own labels only: never text, values, names, ids or positions. #}
 <div id="pd-study-bar" hidden style="position:fixed;top:8px;right:12px;z-index:1045;background:#fff;color:#111;border:2px solid #b3261e;border-radius:8px;padding:4px 10px;font-size:.85rem">
-  <span aria-hidden="true" style="color:#b3261e">●</span> Recording for the study ·
+  <span aria-hidden="true" style="color:#b3261e">●</span> Recording your clicks, never your data · your key: <strong id="pd-study-key"></strong> ·
   <a href="{{ url_for('pipeline_demo_routes.study_page') }}" style="color:#0b5cad">Stop or finish</a>
 </div>
 <script>
@@ -15,7 +15,17 @@
   }
   function wipe() { rec = null; try { localStorage.removeItem(KEY); } catch (e) {} }
   function store() { try { localStorage.setItem(KEY, JSON.stringify(rec)); return true; } catch (e) { return false; } }
-  function bar() { var b = document.getElementById("pd-study-bar"); if (b) b.hidden = !(rec && !rec.stopped); }
+  // One key per person: the recording's code plus a number. It is random and stands on no list of names.
+  function keys(r) {
+    if (!r) return "";
+    var all = { "1": [1], "2": [1, 2] }[r.people] || [1, 2, 3];
+    return all.map(function (n) { return r.code + "-" + n; }).join(", ") + (r.people === "3+" ? ", and so on" : "");
+  }
+  function bar() {
+    var b = document.getElementById("pd-study-bar"), k = document.getElementById("pd-study-key");
+    if (b) b.hidden = !(rec && !rec.stopped);
+    if (k) k.textContent = keys(rec);
+  }
   function add(action, item, value) {
     load();                                                     // another tab may have written in between
     if (!rec || rec.stopped || (rec.rows.length >= MAX - 1 && action !== "stop")) return;
@@ -44,7 +54,7 @@
     return { checkbox: "checkbox", range: "slider", file: "file" }[n.type] || "text";
   }
   window.pdStudy = {
-    get: load, wipe: function () { wipe(); bar(); }, add: add,
+    get: load, keys: function () { return keys(load()); }, wipe: function () { wipe(); bar(); }, add: add,
     begin: function (people, consent, demo) {
       var abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", raw = new Uint8Array(8), code = "";
       crypto.getRandomValues(raw);

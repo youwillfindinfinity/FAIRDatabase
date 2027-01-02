@@ -5,6 +5,7 @@
   .st { background:#fff; color:#111; border:1px solid #6b7280; border-radius:8px; padding:14px 16px; max-width:860px; margin-bottom:14px; }
   .st h1 { font-size:1.4rem; } .st h2 { font-size:1.1rem; } .st label { display:block; margin:6px 0; font-weight:400; }
   .st table { width:100%; border-collapse:collapse; font-size:.85rem; } .st td, .st th { border:1px solid #d0d7de; padding:3px 6px; text-align:left; }
+  .st-own { border:2px solid #1a7f37; border-radius:8px; background:#f0fff4; color:#111; padding:10px 14px; margin:10px 0; }
   .st-scroll { max-height:320px; overflow:auto; }
 </style>
 <p><a href="{{ url_for('pipeline_demo_routes.stories') }}">← All tracks</a></p>
@@ -13,15 +14,21 @@
 <section class="st" id="st-ask" hidden>
   <h1>Help the study: record how you use the demo</h1>
   <p>This is voluntary. The demo works the same if you say no.</p>
+  <div class="st-own" role="note">
+    <h2>Your own data is never in the recording</h2>
+    <p>We record what you <strong>do</strong>, not what you <strong>bring</strong>. If you use your own data, the recording contains none of it: no file names, no column names, no values and no results. You can check this yourself at the end, line by line, before anyone else sees the file.</p>
+    <p class="mb-0">{% if shared_server %}<strong>This is a shared server.</strong> Use the sample data here, and do not upload data about real people. To try FAIRDatabase with your own data, use it on your own computer.{% else %}<strong>Where your data is:</strong> in the FAIRDatabase you are using now. The study team does not receive it. Only if you use the online term search does the word you search for, which may be a column name, go to the term service of EBI.{% endif %}</p>
+  </div>
   <ul>
     <li><strong>Recorded:</strong> the pages you open, the buttons and links you click, which kind of field you change, hints, messages and errors, the missions you finish, and when this happens, in seconds from the start.</li>
-    <li><strong>Not recorded:</strong> what you type or choose, the data, your name, your account, your network address, the time of day, and mouse movements.</li>
+    <li><strong>Not recorded:</strong> what you type or choose, any data (yours or ours), your name, your account, your network address, the time of day, and mouse movements.</li>
+    <li><strong>You get a key.</strong> If you write it on your questionnaire, we link your answers to your clicks. The key is random and we keep no list of names.</li>
     <li><strong>It stays in this browser.</strong> At the end you see the file. Only then do you decide whether to share it.</li>
   </ul>
   <p>Read the information letter first (version {{ version }}). The workshop team can give you a copy.</p>
   <label><input type="checkbox" class="st-need"> I have read the information letter and could ask questions.</label>
   <label><input type="checkbox" class="st-need"> I am 18 or older, and I have not worked on FAIRDatabase or this demo.</label>
-  <label><input type="checkbox" class="st-need"> Everyone using this device agrees to the recording.</label>
+  <label><input type="checkbox" class="st-need"> Everyone using this device agrees to the recording, and to linking it to the questionnaire of anyone who writes down a key.</label>
   <label>People using this device
     <select id="st-people"><option value="">Choose…</option><option>1</option><option>2</option><option>3+</option></select></label>
   <p><button type="button" class="btn btn-primary-custom" id="st-begin" disabled>Agree and start recording</button>
@@ -30,7 +37,12 @@
 
 <section class="st" id="st-on" hidden>
   <h1>Your recording is running</h1>
-  <p>If someone joins you who does not agree, delete the recording.</p>
+  <div class="st-own" role="note" style="border-color:#0b5cad;background:#f0f6ff">
+    <h2>Your key</h2>
+    <p style="font-size:1.3rem" class="mb-1"><strong class="st-key"></strong></p>
+    <p class="mb-0">Write your key at the top of your questionnaire. It lets us put your answers next to these clicks. Each person at this device takes one key. The keys are random: we do not know which name belongs to a key. You also need it to ask us to delete your data.</p>
+  </div>
+  <p>It notes your clicks, never the data you use. If someone joins you who does not agree, delete the recording.</p>
   <p><label>Why are you stopping? (optional)
     <select id="st-why"><option value="not_said">I would rather not say</option><option value="done">I did what I wanted to do</option><option value="time_up">The time was up</option><option value="stuck">I got stuck</option><option value="lost_interest">I lost interest</option><option value="other">Another reason</option></select></label></p>
   <p><button type="button" class="btn btn-primary-custom" id="st-stop">Stop and show my file</button>
@@ -40,11 +52,17 @@
 
 <section class="st" id="st-file" hidden>
   <h1>Your file</h1>
-  <p>This is everything that was recorded: <strong id="st-count"></strong>. Nothing has been sent yet.</p>
+  <div class="st-own" role="note" style="border-color:#0b5cad;background:#f0f6ff">
+    <h2>Your key</h2>
+    <p style="font-size:1.3rem" class="mb-1"><strong class="st-key"></strong></p>
+    <p class="mb-0">Write your key at the top of your questionnaire. It lets us put your answers next to these clicks. Each person at this device takes one key. The keys are random: we do not know which name belongs to a key. You also need it to ask us to delete your data.</p>
+  </div>
+  <p>This is everything that was recorded: <strong id="st-count"></strong>. Nothing has been sent yet. If you used your own data: none of it is here. Look through the lines to check.</p>
   <div class="st-scroll"><table><thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody id="st-rows"></tbody></table></div>
   <h2 class="mt-3">Do you want to share it with the research team?</h2>
+  {% if not can_share %}<p>Download the file and give it to the workshop team. It is not sent from this computer.</p>{% endif %}
   <label><input type="checkbox" id="st-publish"> The team may also use it in group results in scientific publications.</label>
-  <p><button type="button" class="btn btn-primary-custom" id="st-share">Share my file</button>
+  <p>{% if can_share %}<button type="button" class="btn btn-primary-custom" id="st-share">Share my file</button>{% endif %}
      <button type="button" class="btn btn-secondary-custom" id="st-download">Download my file</button>
      <button type="button" class="btn btn-secondary-custom st-wipe">Delete it, do not share</button></p>
 </section>
@@ -62,6 +80,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function publish() { return el("st-publish").checked ? "yes" : "no"; }
   function show() {
     var r = S.get();
+    document.querySelectorAll(".st-key").forEach(function (n) { n.textContent = S.keys(); });
     el("st-ask").hidden = !!r; el("st-on").hidden = !r || r.stopped; el("st-file").hidden = !r || !r.stopped;
     if (!r || !r.stopped) return;
     el("st-count").textContent = r.rows.length + " lines";
@@ -89,8 +108,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
     a.download = "usage_" + S.get().code + ".csv"; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
-  el("st-share").addEventListener("click", function () {
-    var b = el("st-share"), code = S.get().code; b.disabled = true;
+  if (el("st-share")) el("st-share").addEventListener("click", function () {
+    var b = el("st-share"), mine = S.keys(); b.disabled = true;
     fetch({{ url_for('pipeline_demo_routes.study_share')|tojson }}, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ info: S.info(publish()), rows: S.get().rows }) })
       .then(function (r) { return r.json().then(function (d) { return [r.ok, d]; }); })
@@ -98,7 +117,7 @@ document.addEventListener("DOMContentLoaded", function () {
         b.disabled = false;
         if (!x[0]) { note(x[1].error || "Sharing did not work. You can download the file instead."); return; }
         S.wipe(); show(); el("st-ask").hidden = true;
-        note("Thank you. Your file is shared. Keep this code if you may want it deleted later: " + code);
+        note("Thank you. Your file is shared. Write your key on your questionnaire now, and keep it if you may want your data deleted later: " + mine);
       })
       .catch(function () { b.disabled = false; note("Sharing did not work. You can download the file and give it to the workshop team."); });
   });

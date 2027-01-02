@@ -651,7 +651,8 @@ def study_page():
     if not study.enabled():
         abort(404)
     return render_template("pipeline_demo/study.html", version=study.version(), demo_version=study.demo_version(),
-                           columns=study.COLUMNS, info=study.INFO, user_email=session.get("email", ""))
+                           columns=study.COLUMNS, info=study.INFO, can_share=study.can_share(),
+                           shared_server=guests.is_guest_account() or demo_mode() == "hosted", user_email=session.get("email", ""))
 
 
 @routes.post("/study/share")
@@ -659,7 +660,7 @@ def study_page():
 @limiter.limit("6 per minute", key_func=user_key)
 def study_share():
     """Store a recording its owner decided to share. Nothing about the account is stored or logged with it."""
-    if not study.enabled():
+    if not study.can_share():
         abort(404)
     if (request.content_length or 0) > study.MAX_BYTES:
         return jsonify({"error": "This recording is too large to share here. You can download the file instead."}), 413
@@ -670,16 +671,16 @@ def study_share():
 
 
 @routes.cli.command("demo-study-collect")
-@click.option("--out", required=True, help="Folder for events.csv, missions.csv and recordings.csv.")
+@click.option("--out", required=True, help="Folder for events.csv, missions.csv, recordings.csv and keys.csv.")
 @click.option("--internal", is_flag=True, help="Also include files without permission to publish.")
 def demo_study_collect_command(out, internal):
-    """Merge the shared usage files for the analysis, without the participants' codes."""
+    """Merge the shared usage files for the analysis; only keys.csv holds the codes that link to the questionnaires."""
     folder = study.folder()
     if folder is None or not folder.is_dir():
         raise click.ClickException("FAIRDB_STUDY_DIR is not set or does not exist.")
     counts = study.collect(folder, out, publishable_only=not internal)
     click.echo(f"{counts['recordings']} recording(s) written to {out}. Left out: {counts['not_for_publication']} without "
-               f"permission to publish, {counts['unreadable']} unreadable.")
+               f"permission to publish, {counts['unreadable']} unreadable. keys.csv links them to the questionnaires: keep it apart.")
 
 
 @routes.cli.command("demo-datasets")
